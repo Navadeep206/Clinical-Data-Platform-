@@ -32,6 +32,7 @@ def _fixture(folder: Path) -> None:
     conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
     conditions.append(["2020-01-01", "", "synthetic-0", "44054006", "Diabetes"])
     medications.append(["not-a-date", "", "synthetic-0", "rx-1", "Metformin 500 mg Tablet"])
+    medications.append(["2020-01-11", "", "synthetic-0", "rx-decoy", "Not metformin supplement"])
     observations.append(["2020-02-01", "synthetic-0", "4548-4", "HbA1c", "8.0", "mg/dL"])
     observations.append(["2020-02-01", "synthetic-0", "unitless-test", "Test", "2.0", ""])
     observations.append(["2020-02-02", "synthetic-0", "10834-0", "Extreme", "1e308", "g/dL"])
@@ -68,6 +69,12 @@ class PipelineTests(unittest.TestCase):
                         "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
                     ).fetchall(),
                     [("alpha-unit",)],
+                )
+                self.assertEqual(
+                    store.connection.execute(
+                        "SELECT drug_name FROM medications WHERE code = 'rx-decoy'"
+                    ).fetchone()[0],
+                    "not metformin supplement",
                 )
             self.assertEqual(summary["audit_rows_by_reason"]["unknown_patient"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)

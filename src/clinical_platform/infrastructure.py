@@ -239,7 +239,7 @@ class DuckDBStore:
             CREATE TEMP TABLE medication_clean AS
             SELECT p.patient_id, s.code, s.start_date, s.stop_date,
                    CASE
-                     WHEN regexp_matches(lower(coalesce(s.description, '')), 'metformin|glucophage|fortamet|glumetza|riomet')
+                     WHEN regexp_matches(lower(trim(coalesce(s.description, ''))), '^(metformin|glucophage|fortamet|glumetza|riomet)([^a-z]|$)')
                      THEN 'metformin'
                      ELSE nullif(regexp_replace(lower(trim(s.description)),
                           '\\s+[0-9]+(\\.[0-9]+)?\\s*(mg|mcg|g|ml|iu|units?|meq).*$', ''), '')
