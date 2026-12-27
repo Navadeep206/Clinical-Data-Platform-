@@ -49,8 +49,8 @@ Across the four source files, patient IDs, child patient references, codes, and 
 | --- | ---: | --- |
 | Patients | 3,539 | All source patients retained. |
 | Conditions | 35,874 | No duplicate condition rows removed. |
-| Medications | 371,116 | 94 duplicate rows removed; 28,062 normalized metformin rows. |
-| Observations | 1,464,188 | 1,581 duplicates and 14,640 incompatible-unit rows removed. |
+| Medications | 371,046 | 94 duplicate rows and 70 stop-before-start intervals removed; 28,062 normalized metformin rows. |
+| Observations | 1,456,728 | 9,041 duplicate rows and 14,640 incompatible-unit rows removed. |
 
 For `33914-3`, 17,164 observations use `mL/min/{1.73_m2}` and 14,640 use `mL/min`; the latter are excluded under the canonical-unit rule. For HbA1c `4548-4`, all 31,234 source rows use `%`.
 

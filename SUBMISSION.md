@@ -16,26 +16,26 @@ Invalid dates, unknown patient references, missing required codes, duplicate row
 
 Aggregate queries suppress counts below 10. This does not prevent differencing across repeated overlapping queries; a production API should track query history and deny risky combinations or use a privacy budget.
 
-The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 conditions, 371,210 medication rows, and 1,480,409 observations. The query returned **66**. Duplicate rows and incompatible units are listed in the audit report; the date-shift invariant passed.
+The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 conditions, 371,210 medication rows, and 1,480,409 observations. After validation and deduplication, the output contains 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The query returned **66**. The audit records 94 duplicate medications, 9,041 duplicate observations, 14,640 incompatible-unit observations, and 70 medication intervals whose stop date precedes their start date. The date-shift invariant passed.
 
 ## Demo
 
 Captured with the supplied dataset and the project virtual environment active:
 
 ```console
-$ clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-demo
+$ .venv312/bin/clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-final-verified
 Research answer: 66
-Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-demo
+Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-final-verified
 
-$ clinical-platform count --database ./build-demo/clinical.duckdb --kind diagnosis --value 44054006
+$ .venv312/bin/clinical-platform count --database ./build-final-verified/clinical.duckdb --kind diagnosis --value 44054006
 {"count": 382}
 
-$ python -m unittest discover -s tests -v
+$ .venv312/bin/python -m unittest discover -s tests -v
 test_research_query_audit_privacy_and_date_shift (test_pipeline.PipelineTests.test_research_query_audit_privacy_and_date_shift) ... ok
 test_small_aggregate_is_suppressed (test_pipeline.PipelineTests.test_small_aggregate_is_suppressed) ... ok
 
 ----------------------------------------------------------------------
-Ran 2 tests in 0.147s
+Ran 2 tests in 0.264s
 
 OK
 ```
