@@ -17,15 +17,21 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
     database_path = output_dir / "clinical.duckdb"
     audit_path = output_dir / "audit.csv"
     summary_path = output_dir / "summary.json"
-    if database_path.exists():
-        raise FileExistsError(f"Refusing to overwrite {database_path}; choose a new output directory.")
+    final_paths = (database_path, audit_path, summary_path)
+    existing_paths = [path for path in final_paths if path.exists()]
+    if existing_paths:
+        names = ", ".join(str(path) for path in existing_paths)
+        raise FileExistsError(f"Refusing to overwrite existing output files: {names}")
 
     working_database = output_dir / ".clinical-building.duckdb"
     working_audit = output_dir / ".audit-building.csv"
-    if working_database.exists():
-        working_database.unlink()
+    working_summary = output_dir / ".summary-building.json"
+    working_paths = (working_database, working_audit, working_summary)
+    published: list[Path] = []
     try:
-        working_audit.unlink(missing_ok=True)
+        for path in working_paths:
+            path.unlink(missing_ok=True)
+        Path(f"{working_database}.wal").unlink(missing_ok=True)
         store = DuckDBStore(working_database)
         try:
             store.build(data_dir)
@@ -38,12 +44,18 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
             store.export_audit(working_audit)
         finally:
             store.close()
-    except Exception:
-        working_database.unlink(missing_ok=True)
-        working_audit.unlink(missing_ok=True)
-        raise
 
-    os.replace(working_database, database_path)
-    os.replace(working_audit, audit_path)
-    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        working_summary.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        for staged, final in zip(working_paths, final_paths):
+            os.replace(staged, final)
+            published.append(final)
+    except Exception:
+        for path in published:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for path in working_paths:
+            path.unlink(missing_ok=True)
+        Path(f"{working_database}.wal").unlink(missing_ok=True)
+
     return summary

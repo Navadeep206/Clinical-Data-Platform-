@@ -13,7 +13,7 @@ pip install .
 clinical-platform run --data-dir /path/to/coherent-clinical-data-csv --output-dir build
 ```
 
-The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite an existing output database. It writes a sanitized DuckDB database, `audit.csv`, and `summary.json`; source files and generated outputs are ignored by Git.
+The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. It stages the sanitized DuckDB database, `audit.csv`, and `summary.json` before publishing them; source files and generated outputs are ignored by Git.
 
 ## Aggregate query interface
 

@@ -34,7 +34,7 @@ def main() -> int:
     if args.command == "run":
         try:
             summary = run_pipeline(args.data_dir, args.output_dir)
-        except (FileNotFoundError, FileExistsError, ValueError, RuntimeError, duckdb.Error) as error:
+        except (OSError, ValueError, RuntimeError, duckdb.Error) as error:
             print(f"error: {error}", file=sys.stderr)
             return 1
         answer = summary["research_answer"]
@@ -49,7 +49,7 @@ def main() -> int:
     except PrivacySuppressed:
         print("SUPPRESSED (<10)")
         return 2
-    except (FileNotFoundError, ValueError, duckdb.Error) as error:
+    except (OSError, ValueError, duckdb.Error) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"count": result}))
