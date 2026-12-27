@@ -3,11 +3,39 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 DIABETES_CODE = "44054006"
 HBA1C_CODE = "4548-4"
 HBA1C_UNIT = "%"
 UNIT_CONVERSION = ("10834-0", "g/dL", "g/L", 10.0)
+
+_BRAND_DRUG_NAMES = {
+    "levora": "levonorgestrel / ethinyl estradiol",
+    "yaz": "drospirenone / ethinyl estradiol",
+    "trinessa": "norgestimate / ethinyl estradiol",
+    "camila": "norethindrone",
+    "jolivette": "norethindrone",
+    "natazia": "dienogest / estradiol valerate",
+    "errin": "norethindrone",
+    "seasonique": "levonorgestrel / ethinyl estradiol",
+    "norinyl": "norethindrone / mestranol",
+    "ortho tri-cyclen": "norgestimate / ethinyl estradiol",
+    "estrostep fe": "norethindrone acetate / ethinyl estradiol / ferrous fumarate",
+}
+_BRAND_PREFIXES = tuple(sorted(_BRAND_DRUG_NAMES, key=len, reverse=True))
+_STRENGTH = re.compile(
+    r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|unt|units?|meq|actuat)"
+    r"(?:\s*/\s*(?:\d+(?:\.\d+)?\s*)?(?:mg|mcg|g|ml|iu|unt|units?|actuat))?\b",
+    re.IGNORECASE,
+)
+_DOSAGE_FORM = re.compile(
+    r"\b(?:oral|injectable|intravenous|intramuscular|subcutaneous|topical|mucosal|"
+    r"inhalant|extended release|delayed release|dry powder|metered dose|prefilled syringe|"
+    r"chewable|tablet|capsule|inhaler|solution|suspension|injection|spray|prefilled|"
+    r"actuat|day pack|release|pack)\b",
+    re.IGNORECASE,
+)
 
 
 class PrivacySuppressed(Exception):
@@ -30,6 +58,31 @@ def normalize_unit(value: str | None) -> str | None:
         "g/dl": "g/dL",
     }
     return aliases.get(unit.casefold(), unit)
+
+
+def normalize_drug_name(value: str | None) -> str | None:
+    """Normalize supplied medication labels to ingredient names where known."""
+    if value is None or not value.strip():
+        return None
+    name = value.strip().casefold()
+    for brand in _BRAND_PREFIXES:
+        if name == brand or name.startswith(brand + " "):
+            return _BRAND_DRUG_NAMES[brand]
+
+    # Metformin in this dataset has a known 24-hour formulation prefix.
+    name = re.sub(r"^24\s*hr\s+", "", name)
+    if re.match(r"^(?:metformin|glucophage|fortamet|glumetza|riomet)(?:[^a-z]|$)", name):
+        return "metformin"
+
+    name = re.sub(r"\[[^\]]*\]", " ", name)
+    name = re.sub(r"\bnda\d+\b", " ", name)
+    name = _STRENGTH.sub(" ", name)
+    name = _DOSAGE_FORM.sub(" ", name)
+    name = re.sub(r"\b(?:hr|day)\b", " ", name)
+    name = re.sub(r"\s*/\s*", " / ", name)
+    name = re.sub(r"\s+", " ", name).strip(" /-")
+    name = re.sub(r"\s*/\s*", " / ", name)
+    return name or None
 
 
 def patient_shift_days(pseudonym: str) -> int:

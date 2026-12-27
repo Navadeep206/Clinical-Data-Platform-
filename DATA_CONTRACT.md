@@ -32,7 +32,7 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 - For other codes, the most frequent nonblank normalized unit across unique observations is canonical. Rows with a different unit are audited, except `10834-0` values in `g/dL`, which are converted to `g/L` by multiplying by 10. Non-finite conversion results are audited and excluded.
 - A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Free-text observation values are discarded.
 - LOINC `33914-3` has two clinically different source units, `mL/min/{1.73_m2}` and `mL/min`. The majority unit is selected as canonical; rows in the other scale are audited and excluded rather than converted.
-- Medication descriptions beginning with metformin or a listed brand name are normalized to `metformin`. Recognizable trailing strengths are removed for other descriptions; no general brand-to-generic mapping is assumed.
+- Medication descriptions are reduced to ingredient names by removing strengths, dosage forms, and bracketed brand suffixes. Brand-only labels observed in this supplied dataset have explicit ingredient aliases. Unknown brand-only labels are retained without a guessed ingredient mapping; broader production use requires a terminology source.
 
 ## Observed profile
 

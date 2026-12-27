@@ -12,7 +12,7 @@ The challenge's requirement to shift patient dates while preserving the research
 
 ## Data handling and limits
 
-Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units each receive an `audit.csv` entry with the reason and a per-run opaque record reference. Raw row numbers and patient IDs are not exported. `summary.json` reports totals by reason. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Metformin aliases are canonicalized and strengths are removed where recognizable. Other brand-to-generic mappings need a terminology source and are not guessed.
+Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units each receive an `audit.csv` entry with the reason and a per-run opaque record reference. Raw row numbers and patient IDs are not exported. `summary.json` reports totals by reason. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Medication names retain ingredient combinations while strengths and dosage forms are removed. Brand-only labels observed in the supplied dataset have explicit ingredient aliases; unknown brand-only labels are not guessed.
 
 Aggregate queries suppress counts below 10. This does not prevent differencing across repeated overlapping queries; a production API should track query history and deny risky combinations or use a privacy budget.
 

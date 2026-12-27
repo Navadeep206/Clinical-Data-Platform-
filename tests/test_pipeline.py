@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from clinical_platform.application import run_pipeline
+from clinical_platform.domain import normalize_drug_name
 from clinical_platform.infrastructure import DuckDBStore, PrivacySuppressed
 
 
@@ -62,6 +63,21 @@ def _fixture(folder: Path) -> None:
 
 
 class PipelineTests(unittest.TestCase):
+    def test_drug_name_normalization(self) -> None:
+        examples = {
+            "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet": "metformin",
+            "Levora 0.15/30 28 Day Pack": "levonorgestrel / ethinyl estradiol",
+            "insulin human isophane 70 UNT/ML / Regular Insulin Human 30 UNT/ML Injectable Suspension [Humulin]":
+                "insulin human isophane / regular insulin human",
+            "Acetaminophen 325 MG / Dextromethorphan Hydrobromide 1 MG/ML / doxylamine succinate 0.417 MG/ML Oral Solution":
+                "acetaminophen / dextromethorphan hydrobromide / doxylamine succinate",
+            "NDA020503 200 ACTUAT Albuterol 0.09 MG/ACTUAT Metered Dose Inhaler": "albuterol",
+            "Not metformin supplement": "not metformin supplement",
+        }
+        for source, expected in examples.items():
+            with self.subTest(source=source):
+                self.assertEqual(normalize_drug_name(source), expected)
+
     def test_research_query_audit_privacy_and_date_shift(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
