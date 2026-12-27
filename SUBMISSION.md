@@ -42,4 +42,4 @@ OK
 
 ## AI use
 
-Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. The team should inspect the audit output and review all normalization rules against the supplied dataset before submission. `AI_LOG.md` records the fuller interaction and review notes.
+Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. `AI_LOG.md` records the AI use and final verification.
