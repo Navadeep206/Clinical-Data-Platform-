@@ -43,7 +43,7 @@ Raw identifiers are needed to join source files, so they stay in temporary stagi
 - Keep the pipeline sequence and output lifecycle in `application.py`; keep presentation and process exit behavior in `cli.py`.
 - Bind user-provided values in SQL. Any dynamic identifier must come from a fixed allowlist or be safely quoted.
 - Add a module or abstraction only when it owns a distinct responsibility used by more than one path. Avoid splitting the current short workflow into pass-through layers.
-- Preserve the raw-to-persistent privacy boundary and the date-shift answer-invariance check when changing ingestion or query behavior.
+- Preserve the raw-to-persistent privacy boundary and exact cohort-membership date-shift check when changing ingestion or query behavior.
 
 ## Smallest useful test boundary
 

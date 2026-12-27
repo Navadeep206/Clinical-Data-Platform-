@@ -8,7 +8,7 @@ The query follows the brief: SNOMED `44054006` at any date, earliest metformin s
 
 ## One feature of our own: date-shift invariance gate
 
-The challenge's requirement to shift patient dates while preserving the research result inspired an automated invariance gate. The pipeline runs the cohort query against the validated unshifted staging data and again against the shifted, pseudonymized tables. It stops before publishing outputs if the counts differ. This turns the date-shifting requirement into a repeatable safety check instead of relying on a manual comparison.
+The challenge's requirement to shift patient dates while preserving the research result inspired an automated invariance gate. The pipeline runs the cohort query against the validated unshifted staging data and again against the shifted, pseudonymized tables. It stops before publishing outputs if the exact eligible patient sets differ. This catches membership changes even when offsetting changes would leave the aggregate counts equal.
 
 ## Data handling and limits
 

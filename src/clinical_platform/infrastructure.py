@@ -371,7 +371,7 @@ class DuckDBStore:
             "SELECT count(*) FROM medications_stage WHERE description IS NULL"
         ).fetchone()[0]
 
-    def _research_count(self, shifted: bool) -> int:
+    def _research_patient_ids(self, shifted: bool) -> set[str]:
         if shifted:
             patients, conditions, medications, observations = "patients", "conditions", "medications", "observations"
             obs_date = "o.observation_date"
@@ -393,7 +393,7 @@ class DuckDBStore:
                     WHERE c.patient_id = f.patient_id AND c.code = '44054006'
                   )
             )
-            SELECT count(DISTINCT e.patient_id)
+            SELECT DISTINCT e.patient_id
             FROM eligible e
             WHERE EXISTS (
                 SELECT 1 FROM {observations} o
@@ -401,10 +401,15 @@ class DuckDBStore:
                   AND o.{obs_date.split('.')[-1]} > e.first_date
                   AND o.numeric_value > 5.7 AND o.unit = '%'
             )
-        """).fetchone()[0]
+        """).fetchall()
+        return {row[0] for row in rows}
 
     def verify_date_shift_invariance(self) -> tuple[int, int]:
-        return self._research_count(False), self._research_count(True)
+        raw_patients = self._research_patient_ids(False)
+        shifted_patients = self._research_patient_ids(True)
+        if raw_patients != shifted_patients:
+            raise RuntimeError("Date shifting changed cohort membership.")
+        return len(raw_patients), len(shifted_patients)
 
     def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
         if threshold is not None and kind != "lab":
