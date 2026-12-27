@@ -170,6 +170,7 @@ class DuckDBStore:
         source_value_expr = _text("r", value_col) if table == "observations" else "NULL::VARCHAR"
         numeric_expr = f"TRY_CAST({source_value_expr} AS DOUBLE)"
         safe_value_expr = f"CASE WHEN isfinite({numeric_expr}) THEN CAST({numeric_expr} AS VARCHAR) END"
+        finite_numeric_expr = f"CASE WHEN isfinite({numeric_expr}) THEN {numeric_expr} END"
         self.connection.execute(f"""
             CREATE TEMP TABLE {table}_stage AS
             SELECT source_row, {_text('r', patient_col)} AS source_id,
@@ -181,7 +182,7 @@ class DuckDBStore:
                    {unit_expr} AS unit,
                    {source_value_expr} AS source_value,
                    {safe_value_expr if table == 'observations' else 'NULL::VARCHAR'} AS value_text,
-                   {numeric_expr if table == 'observations' else 'NULL::DOUBLE'} AS numeric_value
+                   {finite_numeric_expr if table == 'observations' else 'NULL::DOUBLE'} AS numeric_value
             FROM raw_{table} r
         """)
 
@@ -269,8 +270,14 @@ class DuckDBStore:
         ).fetchone()[0]
         self._audit(
             "observations.csv",
-            "source_value IS NOT NULL AND numeric_value IS NULL",
+            "source_value IS NOT NULL AND TRY_CAST(source_value AS DOUBLE) IS NULL",
             "non_numeric_value_redacted",
+            "observations_stage",
+        )
+        self._audit(
+            "observations.csv",
+            "source_value IS NOT NULL AND TRY_CAST(source_value AS DOUBLE) IS NOT NULL AND NOT isfinite(TRY_CAST(source_value AS DOUBLE))",
+            "non_finite_numeric_value",
             "observations_stage",
         )
         raw_units = self.connection.execute(
