@@ -105,8 +105,39 @@ class DuckDBStore:
         self._build_conditions()
         self._persist_medications()
         self._build_observations()
-        self.connection.execute("CREATE TEMP TABLE audit_events AS SELECT source_file, source_row, reason FROM audit")
-        self.connection.execute("CREATE TEMP TABLE audit_counts AS SELECT reason, count(*) AS row_count FROM audit GROUP BY reason")
+        # The contract is one audit outcome per source row. Several checks may
+        # flag a malformed row, so keep the most actionable reason once.
+        self.connection.execute("""
+            CREATE TEMP TABLE audit_events AS
+            SELECT source_file, source_row, reason FROM (
+                SELECT source_file, source_row, reason,
+                       row_number() OVER (
+                           PARTITION BY source_file, source_row
+                           ORDER BY CASE reason
+                               WHEN 'missing_patient_id' THEN 1
+                               WHEN 'missing_patient_reference' THEN 1
+                               WHEN 'unknown_patient' THEN 2
+                               WHEN 'missing_or_invalid_birth_date' THEN 3
+                               WHEN 'missing_or_invalid_date' THEN 3
+                               WHEN 'missing_code' THEN 4
+                               WHEN 'condition_stop_before_start' THEN 5
+                               WHEN 'medication_stop_before_start' THEN 5
+                               WHEN 'inconsistent_unit' THEN 6
+                               WHEN 'numeric_value_missing_unit' THEN 7
+                               WHEN 'non_finite_numeric_value' THEN 8
+                               WHEN 'non_numeric_value_redacted' THEN 8
+                               WHEN 'unit_conversion_overflow' THEN 9
+                               WHEN 'duplicate_patient_id' THEN 10
+                               WHEN 'duplicate_condition' THEN 10
+                               WHEN 'duplicate_medication' THEN 10
+                               WHEN 'duplicate_observation' THEN 10
+                               ELSE 20
+                           END, reason
+                       ) AS audit_rank
+                FROM audit
+            ) ranked WHERE audit_rank = 1
+        """)
+        self.connection.execute("CREATE TEMP TABLE audit_counts AS SELECT reason, count(*) AS row_count FROM audit_events GROUP BY reason")
         self.connection.execute("DROP TABLE audit")
         self.connection.execute("CREATE TABLE audit AS SELECT reason, row_count FROM audit_counts")
 
@@ -421,7 +452,7 @@ class DuckDBStore:
                         THEN CAST(s.numeric_value * {factor} AS VARCHAR) ELSE s.value_text END AS value_text,
                    CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})
                         THEN s.numeric_value * {factor} ELSE s.numeric_value END AS numeric_value,
-                   coalesce(u.unit, s.unit) AS unit, s.source_row,
+                   coalesce(u.unit, s.unit) AS unit, s.unit AS source_unit, s.source_row,
                    row_number() OVER (
                      PARTITION BY p.patient_id, s.code, s.start_date,
                                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})
@@ -435,6 +466,7 @@ class DuckDBStore:
               AND (s.unit = u.unit OR (s.unit IS NULL AND (u.unit IS NOT NULL OR s.numeric_value IS NULL))
                    OR (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)}
                        AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})))
+              AND s.numeric_value IS NOT NULL
         """)
         self._audit("observations.csv", "duplicate_rank > 1", "duplicate_observation", "observation_ranked")
         self.connection.execute("""
@@ -449,9 +481,8 @@ class DuckDBStore:
             FROM valid_observations v JOIN patient_map p USING (patient_id)
         """)
         self.metrics["observation_rows_with_imputed_unit"] = self.connection.execute("""
-            SELECT count(*) FROM observations_normalized s JOIN observation_units u USING (code)
-            JOIN patient_map p USING (source_id)
-            WHERE s.source_unit IS NULL AND s.start_date IS NOT NULL AND s.code IS NOT NULL
+            SELECT count(*) FROM observation_ranked
+            WHERE duplicate_rank = 1 AND source_unit IS NULL AND unit IS NOT NULL
         """).fetchone()[0]
         self.metrics["normalized_metformin_rows"] = self.connection.execute(
             "SELECT count(*) FROM valid_medications WHERE drug_name = 'metformin'"

@@ -14,7 +14,7 @@ The database stores surrogate patient IDs and shifted dates; names, addresses, s
 
 Pseudonyms are stable across records and rebuilds using a private key kept in the output directory; protect that key to prevent cross-run linkage. Counts below 10 are suppressed. Repeated overlapping queries can still reveal people; query-history controls and a privacy budget were left out because the brief asks only for an explanation of this risk. Broader medication vocabularies would need a terminology source.
 
-On the supplied synthetic data, the pipeline returned **66** and verified date-shift invariance. It retained 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The audit recorded 94 duplicate medications, 9,041 duplicate observations, 14,640 incompatible-unit observations, and 70 invalid medication intervals.
+On the supplied synthetic data, the pipeline returned **66** and verified date-shift invariance. It retained 3,539 patients, 35,874 conditions, 371,046 medications, and 1,355,880 numeric observations. The audit records one outcome per affected source row: 108,308 nonnumeric observations excluded, 1,581 duplicate observations, 14,640 incompatible-unit observations, 94 duplicate medications, and 70 invalid medication intervals.
 
 ## Demo and AI use
 

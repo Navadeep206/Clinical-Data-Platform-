@@ -39,6 +39,7 @@ def _fixture(folder: Path) -> None:
         observations.append([observation_date, patient_id, "4548-4", "HbA1c", "6.1", "%"])
 
     conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
+    conditions.append(["not-a-date", "", "unknown-patient", "", "Malformed row"])
     conditions.append(["2020-01-01", "", "synthetic-0", "44054006", "Diabetes"])
     conditions.append(["2020-02-01", "2020-01-31", "synthetic-0", "bad-condition-interval", "Bad interval"])
     medications.append(["not-a-date", "", "synthetic-0", "rx-1", "Metformin 500 mg Tablet"])
@@ -47,11 +48,18 @@ def _fixture(folder: Path) -> None:
     observations.append(["2020-02-01", "synthetic-0", "4548-4", "HbA1c", "8.0", "mg/dL"])
     observations.append(["2020-02-01", "synthetic-0", "unitless-test", "Test", "2.0", ""])
     observations.append(["2020-02-02", "synthetic-0", "10834-0", "Extreme", "1e308", "g/dL"])
+    observations.extend([
+        ["2020-04-01", "synthetic-0", "text-result", "Qualitative", "Positive", "text"],
+        ["2020-04-01", "synthetic-0", "text-result", "Qualitative", "Negative", "text"],
+        ["2020-04-02", "synthetic-0", "10834-0", "Bad qualitative", "not numeric", "g/dL"],
+    ])
     observations.append(["2020-03-01", "synthetic-0", "unit-skew", "Test", "1", "alpha-unit"])
     observations.extend([
         ["2020-03-01", "synthetic-1", "unit-skew", "Test", "2", "zeta-unit"],
         ["2020-03-02", "synthetic-1", "unit-skew", "Test", "3", "zeta-unit"],
         ["2020-03-02", "synthetic-1", "unit-skew", "Test", "3", "zeta-unit"],
+        ["2020-03-03", "synthetic-1", "unit-skew", "Test", "4", ""],
+        ["2020-03-03", "synthetic-1", "unit-skew", "Test", "4", ""],
     ])
     for index in range(9):
         conditions.append(["2021-01-01", "", f"synthetic-{index}", "SMALL-GROUP", "Small cohort"])
@@ -83,6 +91,8 @@ class DomainTests(unittest.TestCase):
             "Verzenio": "abemaciclib",
             "Pulmozyme (dornase alfa)": "dornase alfa",
             "Not metformin supplement": "not metformin supplement",
+            "Glyburide 5 MG / Metformin Hydrochloride 500 MG Oral Tablet": "metformin",
+            "Janumet (sitagliptin / metformin)": "metformin",
         }
         for source, expected in examples.items():
             with self.subTest(source=source):
@@ -111,10 +121,18 @@ class PipelineTests(unittest.TestCase):
             )
             self.assertEqual(
                 store.connection.execute(
+                    "SELECT count(*) FROM observations WHERE code = 'unit-skew' "
+                    "AND numeric_value = 4 AND unit = 'zeta-unit'"
+                ).fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                store.connection.execute(
                     "SELECT drug_name FROM medications WHERE code = 'rx-decoy'"
                 ).fetchone()[0],
                 "not metformin supplement",
             )
+        self.assertEqual(self.summary["normalization_metrics"]["observation_rows_with_imputed_unit"], 1)
 
     def test_patient_pseudonyms_and_audit_refs_are_stable_across_rebuilds(self) -> None:
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
@@ -146,12 +164,12 @@ class PipelineTests(unittest.TestCase):
             )
         self.assertEqual(
             locate_audit_record(self.output, self.data, event["record_ref"]),
-            ("conditions.csv", 13),
+            ("conditions.csv", 14),
         )
 
     def test_bad_input_rows_are_audited_without_identifiers(self) -> None:
         expected = {
-            "unknown_patient": 1,
+            "unknown_patient": 2,
             "missing_or_invalid_date": 1,
             "inconsistent_unit": 2,
             "numeric_value_missing_unit": 1,
@@ -168,8 +186,46 @@ class PipelineTests(unittest.TestCase):
             audit_rows = list(csv.DictReader(stream))
         self.assertEqual(len(audit_rows), sum(self.summary["audit_rows_by_reason"].values()))
         self.assertEqual({row["reason"] for row in audit_rows}, set(self.summary["audit_rows_by_reason"]))
-        self.assertTrue(all(len(row["record_ref"]) == 64 for row in audit_rows))
-        self.assertNotIn("source_row", audit_rows[0])
+        self.assertEqual(
+            len(audit_rows),
+            len({(row["source_file"], row["record_ref"]) for row in audit_rows}),
+        )
+
+    def test_non_numeric_observations_are_excluded_without_false_duplicates(self) -> None:
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            rows = store.connection.execute(
+                "SELECT count(*) FROM observations WHERE code IN ('text-result', '10834-0') "
+                "AND value_text IS NULL AND numeric_value IS NULL"
+            ).fetchone()[0]
+            self.assertEqual(rows, 0)
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            audit = list(csv.DictReader(stream))
+        text_rows = set()
+        with (self.data / "observations.csv").open(newline="", encoding="utf-8") as stream:
+            for source_row, row in enumerate(csv.DictReader(stream), start=2):
+                if row["CODE"] == "text-result":
+                    text_rows.add(source_row)
+        text_events = []
+        for event in audit:
+            if event["source_file"] == "observations.csv":
+                _, source_row = locate_audit_record(
+                    self.output, self.data, event["record_ref"]
+                )
+                if source_row in text_rows:
+                    text_events.append(event["reason"])
+        self.assertEqual(text_events, ["non_numeric_value_redacted"] * len(text_rows))
+
+    def test_count_trims_values_and_audit_export_order_is_opaque(self) -> None:
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            self.assertEqual(store.queries.safe_count("diagnosis", " 44054006 "), 12)
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(
+            [(row["source_file"], row["record_ref"], row["reason"]) for row in rows],
+            sorted((row["source_file"], row["record_ref"], row["reason"]) for row in rows),
+        )
+        self.assertTrue(all(len(row["record_ref"]) == 64 for row in rows))
+        self.assertNotIn("source_row", rows[0])
         self.assertNotIn("synthetic-0", (self.output / "audit.csv").read_text(encoding="utf-8"))
         self.assertNotIn("Test Person", (self.output / "summary.json").read_text(encoding="utf-8"))
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
@@ -181,14 +237,14 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(patient_columns, {"patient_id", "birth_date", "death_date"})
 
     def test_unknown_patient_reference_is_rejected_and_audited(self) -> None:
-        self.assertEqual(self.summary["audit_rows_by_reason"]["unknown_patient"], 1)
+        self.assertEqual(self.summary["audit_rows_by_reason"]["unknown_patient"], 2)
         with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
             self.assertEqual(
                 sum(
                     row["source_file"] == "conditions.csv" and row["reason"] == "unknown_patient"
                     for row in csv.DictReader(stream)
                 ),
-                1,
+                2,
             )
 
     def test_invalid_medication_date_is_rejected_and_audited(self) -> None:

@@ -49,7 +49,7 @@ class DuckDBQueryService:
             WHERE EXISTS (
                 SELECT 1 FROM {observations} o
                 WHERE o.patient_id = e.patient_id AND o.code = '4548-4'
-                  AND o.{obs_date.split('.')[-1]} > e.first_date
+                  AND {obs_date} > e.first_date
                   AND o.numeric_value > 5.7 AND o.unit = '%'
             )
         """).fetchall()
@@ -63,6 +63,9 @@ class DuckDBQueryService:
         return len(raw_patients), len(shifted_patients)
 
     def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
+        value = value.strip()
+        if not value:
+            raise ValueError("--value must not be blank")
         if threshold is not None and not math.isfinite(threshold):
             raise ValueError("--greater-than must be finite")
         if threshold is not None and kind != "lab":
@@ -111,15 +114,17 @@ class DuckDBQueryService:
         if self._audit_key is None:
             raise RuntimeError("Audit export requires the private pseudonym key.")
         events = self.connection.execute(
-            "SELECT source_file, source_row, reason FROM audit_events "
-            "ORDER BY source_file, source_row, reason"
+            "SELECT source_file, source_row, reason FROM audit_events"
         ).fetchall()
+        export_rows = []
+        for source_file, source_row, reason in events:
+            token = f"{source_file}\0{source_row}".encode("utf-8")
+            record_ref = hmac.new(
+                self._audit_key, b"audit:" + token, hashlib.sha256
+            ).hexdigest()
+            export_rows.append((source_file, record_ref, reason))
+        export_rows.sort()
         with path.open("w", newline="", encoding="utf-8") as stream:
             writer = csv.writer(stream)
             writer.writerow(("source_file", "record_ref", "reason"))
-            for source_file, source_row, reason in events:
-                token = f"{source_file}\0{source_row}".encode("utf-8")
-                record_ref = hmac.new(
-                    self._audit_key, b"audit:" + token, hashlib.sha256
-                ).hexdigest()
-                writer.writerow((source_file, record_ref, reason))
+            writer.writerows(export_rows)

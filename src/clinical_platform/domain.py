@@ -79,7 +79,13 @@ def normalize_drug_name(value: str | None) -> str | None:
     name = re.sub(r"^(?:(?:abuse-deterrent\s+)?\d+\s*hr\s+)+", "", name)
     # Metformin in this dataset also has a known 24-hour formulation prefix.
     name = re.sub(r"^24\s*hr\s+", "", name)
-    if re.match(r"^(?:metformin|glucophage|fortamet|glumetza|riomet)(?:[^a-z]|$)", name):
+    # Combination labels can place metformin after another ingredient. Match
+    # only at the start of a slash-delimited ingredient, not arbitrary prose.
+    ingredient_parts = re.split(r"\s*/\s*", name)
+    if any(
+        re.match(r"^(?:metformin|glucophage|fortamet|glumetza|riomet)(?:[^a-z]|$)", part.strip())
+        for part in ingredient_parts
+    ):
         return "metformin"
 
     name = re.sub(r"\[[^\]]*\]", " ", name)
