@@ -303,7 +303,12 @@ class DuckDBStore:
                 WHERE code IS NOT NULL AND unit IS NOT NULL AND start_date IS NOT NULL
                 GROUP BY code, unit
             ), canonical_units AS (
-                SELECT code, CASE WHEN code = {_literal(HBA1C_CODE)} THEN {_literal(HBA1C_UNIT)} ELSE unit END AS unit
+                SELECT code,
+                       CASE
+                         WHEN code = {_literal(conversion_code)} THEN {_literal(target_unit)}
+                         WHEN code = {_literal(HBA1C_CODE)} THEN {_literal(HBA1C_UNIT)}
+                         ELSE unit
+                       END AS unit
                 FROM ranked_units WHERE rank = 1
                 UNION ALL
                 SELECT {_literal(HBA1C_CODE)}, {_literal(HBA1C_UNIT)}
