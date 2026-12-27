@@ -55,6 +55,8 @@ class PipelineTests(unittest.TestCase):
 
             self.assertEqual(summary["research_answer"], 10)
             self.assertTrue(summary["date_shift_invariance_verified"])
+            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
+                self.assertIsInstance(store._research_patient_ids(True), set)
             self.assertEqual(summary["audit_rows_by_reason"]["unknown_patient"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 1)

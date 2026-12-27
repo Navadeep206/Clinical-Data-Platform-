@@ -390,7 +390,7 @@ class DuckDBStore:
         else:
             patients, conditions, medications, observations = "patient_map", "valid_conditions", "valid_medications", "valid_observations"
             obs_date = "o.start_date"
-        return self.connection.execute(f"""
+        rows = self.connection.execute(f"""
             WITH first_metformin AS (
                 SELECT patient_id, min(start_date) AS first_date
                 FROM {medications}
