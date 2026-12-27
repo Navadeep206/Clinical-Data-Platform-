@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import sys
 from pathlib import Path
 
 import duckdb
 
-from clinical_platform.application import count_aggregate, run_pipeline
+from clinical_platform.application import count_aggregate, locate_audit_record, run_pipeline
 from clinical_platform.domain import PrivacySuppressed
 
 
@@ -26,6 +27,13 @@ def _parser() -> argparse.ArgumentParser:
     count.add_argument("--kind", choices=("diagnosis", "lab", "drug"), required=True)
     count.add_argument("--value", required=True, help="SNOMED/LOINC code or normalized drug name")
     count.add_argument("--greater-than", type=float, help="optional numeric threshold for a lab query")
+
+    audit = commands.add_parser("audit", help="resolve an opaque audit reference locally")
+    audit_commands = audit.add_subparsers(dest="audit_command", required=True)
+    locate = audit_commands.add_parser("locate", help="find its source CSV row using the original data")
+    locate.add_argument("--data-dir", type=Path, required=True)
+    locate.add_argument("--output-dir", type=Path, default=Path("build"))
+    locate.add_argument("--record-ref", required=True)
     return parser
 
 
@@ -41,6 +49,17 @@ def main() -> int:
         shown = "SUPPRESSED (<10)" if answer is None else str(answer)
         print(f"Research answer: {shown}")
         print(f"Outputs: {args.output_dir.resolve()}")
+        return 0
+
+    if args.command == "audit":
+        try:
+            source_file, source_row = locate_audit_record(
+                args.output_dir, args.data_dir, args.record_ref
+            )
+        except (OSError, ValueError, csv.Error) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        print(json.dumps({"source_file": source_file, "source_row": source_row}))
         return 0
 
     try:

@@ -23,7 +23,7 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 - Conditions are deduplicated by patient, code, start date, and stop date.
 - Medications are deduplicated by patient, code, start date, stop date, and normalized drug name.
 - Observations are deduplicated by patient, code, date, normalized value, and canonical unit.
-- `audit.csv` contains one entry for each rejected or removed row. It includes the source file and reason plus a keyed opaque record reference; it omits raw row numbers and patient IDs. `summary.json` contains aggregate totals by reason. Patient IDs and audit references remain stable when rerunning with the same private output key. The key file is `.clinical-platform.key` in the output directory; keep it private and do not submit or share it.
+- `audit.csv` contains one entry for each rejected or removed row. It includes the source file and reason plus a keyed opaque record reference; it omits raw row numbers and patient IDs. `summary.json` contains aggregate totals by reason. Patient IDs and audit references remain stable when rerunning with the same private output key. To resolve a reference locally, `clinical-platform audit locate` scans the original files and prints the matching file and row; the exported audit stays free of row numbers and patient IDs. The key file is `.clinical-platform.key` in the output directory; keep it private and do not submit or share it.
 
 ## Value and unit normalization
 

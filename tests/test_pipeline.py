@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from clinical_platform.application import run_pipeline
+from clinical_platform.application import locate_audit_record, run_pipeline
 from clinical_platform.domain import normalize_drug_name
 from clinical_platform.infrastructure import DuckDBStore, PrivacySuppressed
 
@@ -139,6 +139,17 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(first_patient_ids, second_patient_ids)
         self.assertEqual(first_audit_refs, second_audit_refs)
 
+    def test_opaque_audit_reference_can_locate_source_row_locally(self) -> None:
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            event = next(
+                row for row in csv.DictReader(stream)
+                if row["source_file"] == "conditions.csv" and row["reason"] == "unknown_patient"
+            )
+        self.assertEqual(
+            locate_audit_record(self.output, self.data, event["record_ref"]),
+            ("conditions.csv", 13),
+        )
+
     def test_bad_input_rows_are_audited_without_identifiers(self) -> None:
         expected = {
             "unknown_patient": 1,
@@ -169,6 +180,41 @@ class PipelineTests(unittest.TestCase):
                 row[1] for row in store.connection.execute("PRAGMA table_info('patients')").fetchall()
             }
             self.assertEqual(patient_columns, {"patient_id", "birth_date", "death_date"})
+
+    def test_unknown_patient_reference_is_rejected_and_audited(self) -> None:
+        self.assertEqual(self.summary["audit_rows_by_reason"]["unknown_patient"], 1)
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            self.assertEqual(
+                sum(
+                    row["source_file"] == "conditions.csv" and row["reason"] == "unknown_patient"
+                    for row in csv.DictReader(stream)
+                ),
+                1,
+            )
+
+    def test_invalid_medication_date_is_rejected_and_audited(self) -> None:
+        self.assertEqual(self.summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            self.assertEqual(
+                sum(
+                    row["source_file"] == "medications.csv"
+                    and row["reason"] == "missing_or_invalid_date"
+                    for row in csv.DictReader(stream)
+                ),
+                1,
+            )
+
+    def test_incompatible_observation_unit_is_rejected_and_audited(self) -> None:
+        self.assertEqual(self.summary["audit_rows_by_reason"]["inconsistent_unit"], 2)
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            self.assertEqual(
+                sum(
+                    row["source_file"] == "observations.csv"
+                    and row["reason"] == "inconsistent_unit"
+                    for row in csv.DictReader(stream)
+                ),
+                2,
+            )
 
     def test_aggregate_below_threshold_is_suppressed(self) -> None:
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:

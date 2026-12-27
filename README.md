@@ -1,6 +1,6 @@
 # Clinical Data Platform
 
-A small Python and DuckDB pipeline for the Dumroo clinical-data challenge. The code uses DuckDB SQL for bulk CSV processing; Python handles orchestration, per-run keyed pseudonyms, output files, and the CLI.
+A small Python and DuckDB pipeline for the Dumroo clinical-data challenge. The code uses DuckDB SQL for bulk CSV processing; Python handles orchestration, keyed pseudonyms, output files, and the CLI.
 
 The source data is the synthetic Synthea Coherent Data Set from MITRE, licensed CC BY 4.0. It is not included in this repository.
 
@@ -30,6 +30,15 @@ Run the included synthetic bad-input scenarios with:
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+To resolve an opaque audit reference against the original CSVs without adding source row numbers to exported files:
+
+```bash
+clinical-platform audit locate --data-dir /path/to/coherent-clinical-data-csv \
+  --output-dir build --record-ref <record-ref-from-audit.csv>
+```
+
+The lookup prints only the source filename and row number. It requires the original input files and the private `.clinical-platform.key` for that output directory.
 
 ## Rules and safeguards
 

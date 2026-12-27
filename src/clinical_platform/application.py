@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import csv
 import errno
+import hashlib
+import hmac
 import json
 import os
 import secrets
@@ -11,7 +14,7 @@ import time
 from pathlib import Path
 from typing import BinaryIO
 
-from clinical_platform.infrastructure import DuckDBStore
+from clinical_platform.infrastructure import FILES, DuckDBStore
 
 
 def _acquire_output_lock(output_dir: Path) -> BinaryIO:
@@ -77,6 +80,33 @@ def _load_or_create_pseudonym_key(path: Path) -> bytes:
     if len(key) < 32:
         raise ValueError(f"Pseudonym key must contain at least 32 bytes: {path}")
     return key
+
+
+def locate_audit_record(output_dir: Path, data_dir: Path, record_ref: str) -> tuple[str, int]:
+    """Resolve an opaque audit reference locally without exporting source row numbers."""
+    output_dir = output_dir.expanduser().resolve()
+    data_dir = data_dir.expanduser().resolve()
+    key_path = output_dir / ".clinical-platform.key"
+    key = key_path.read_bytes()
+    if len(key) < 32:
+        raise ValueError(f"Pseudonym key must contain at least 32 bytes: {key_path}")
+    if len(record_ref) != 64:
+        raise ValueError("Audit reference must be a 64-character SHA-256 HMAC.")
+
+    for table in FILES:
+        source_file = f"{table}.csv"
+        path = data_dir / source_file
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing required input: {path}")
+        with path.open(newline="", encoding="utf-8-sig") as stream:
+            rows = csv.reader(stream)
+            next(rows, None)
+            for source_row, _ in enumerate(rows, start=1):
+                token = f"{source_file}\0{source_row}".encode("utf-8")
+                candidate = hmac.new(key, b"audit:" + token, hashlib.sha256).hexdigest()
+                if hmac.compare_digest(candidate, record_ref):
+                    return source_file, source_row
+    raise ValueError("Audit reference was not found in the supplied CSV files.")
 
 
 def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
