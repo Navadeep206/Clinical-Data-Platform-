@@ -4,7 +4,7 @@
 
 The CLI delegates to one application pipeline. Domain rules stay separate from the DuckDB adapter, which uses set-based SQL to ingest the four CSV files. The output database stores only surrogate patient IDs and shifted dates; names, addresses, source IDs, and other direct identifiers remain in temporary staging tables and are not written to outputs.
 
-The query follows the brief: SNOMED `44054006` at any date, earliest metformin start, age at least 18 on that date, and LOINC `4548-4` greater than 5.7% on a later calendar date. A per-run patient-specific date offset is applied across every retained date. The pipeline compares exact cohort membership before and after shifting and fails if it changes.
+The query follows the brief: SNOMED `44054006` at any date, earliest metformin start, age at least 18 on that date, and LOINC `4548-4` greater than 5.7% on a later calendar date. A per-run patient-specific date offset is applied across every retained date. For patients with metformin, the chosen shift preserves their age-eligibility result at the 18-year boundary. The pipeline then compares exact cohort membership before and after shifting and fails if it changes.
 
 ## One feature of our own: date-shift invariance gate
 

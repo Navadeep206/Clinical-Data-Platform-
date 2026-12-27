@@ -34,7 +34,7 @@ python -m unittest discover -s tests -v
 ## Rules and safeguards
 
 - The research cohort uses SNOMED `44054006` at any date, the earliest metformin start date, age 18 or older on that date, and an HbA1c value over 5.7% on a later calendar date.
-- Dates are parsed to calendar dates before a deterministic per-patient shift is applied to every date in all four files. The pipeline compares exact cohort membership before and after shifting and stops if it changes.
+- Dates are parsed to calendar dates before a per-run patient-specific shift is applied to every date in all four files. For patients with metformin, the shift is chosen to preserve the age-eligibility result at the 18-year boundary; the pipeline then compares exact cohort membership and stops if anything else changes.
 - Patient IDs are replaced with keyed surrogate IDs that are stable within a run and change across runs. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
 - Duplicate rows and invalid references, required dates, codes, and incompatible units are counted by reason in `audit.csv`. Source file and row locations are not persisted. Optional missing stop/death dates become null.
 - HbA1c code `4548-4` is normalized to `%`. For other tests, the most common normalized unit among unique observations is used; blank units inherit it, while incompatible units and numeric rows with no inferable unit are rejected and audited.

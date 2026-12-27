@@ -21,14 +21,21 @@ def _fixture(folder: Path) -> None:
     conditions = []
     medications = []
     observations = []
-    for index in range(11):
+    for index in range(12):
         patient_id = f"synthetic-{index}"
-        birth_date = "2005-01-01" if index == 10 else "1990-01-01"
+        birth_date = (
+            "2005-01-01" if index == 10 else
+            "2000-02-29" if index == 11 else
+            "1990-01-01"
+        )
         death_date = "1980-01-01" if index == 0 else ""
         patients.append([patient_id, birth_date, death_date, f"Test Person {index}", "Sample Street"])
-        conditions.append(["2020-01-01", "", patient_id, "44054006", "Diabetes"])
-        medications.append(["2020-01-10T22:00:00-08:00", "", patient_id, "rx-1", "Metformin Hydrochloride 500 mg Oral Tablet"])
-        observations.append(["2020-01-20T01:00:00Z", patient_id, "4548-4", "HbA1c", "6.1", "%"])
+        condition_date = "2018-02-01" if index == 11 else "2020-01-01"
+        medication_date = "2018-02-28" if index == 11 else "2020-01-10T22:00:00-08:00"
+        observation_date = "2018-03-01" if index == 11 else "2020-01-20T01:00:00Z"
+        conditions.append([condition_date, "", patient_id, "44054006", "Diabetes"])
+        medications.append([medication_date, "", patient_id, "rx-1", "Metformin Hydrochloride 500 mg Oral Tablet"])
+        observations.append([observation_date, patient_id, "4548-4", "HbA1c", "6.1", "%"])
 
     conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
     conditions.append(["2020-01-01", "", "synthetic-0", "44054006", "Diabetes"])
@@ -63,7 +70,7 @@ class PipelineTests(unittest.TestCase):
 
             summary = run_pipeline(data, output)
 
-            self.assertEqual(summary["research_answer"], 10)
+            self.assertEqual(summary["research_answer"], 11)
             self.assertTrue(summary["date_shift_invariance_verified"])
             with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
                 self.assertIsInstance(store._research_patient_ids(True), set)

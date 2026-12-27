@@ -91,8 +91,16 @@ class DuckDBStore:
         for name in FILES:
             self._raw_table(name, data_dir)
         self._build_patients()
-        self._build_conditions()
         self._build_medications()
+        self._preserve_age_eligibility_under_shift()
+        self.connection.execute("""
+            CREATE TABLE patients AS
+            SELECT patient_id, birth_date + shift_days AS birth_date,
+                   death_date + shift_days AS death_date
+            FROM patient_map
+        """)
+        self._build_conditions()
+        self._persist_medications()
         self._build_observations()
         self.connection.execute("CREATE TEMP TABLE audit_counts AS SELECT reason, count(*) AS row_count FROM audit GROUP BY reason")
         self.connection.execute("DROP TABLE audit")
@@ -152,11 +160,48 @@ class DuckDBStore:
             "INSERT INTO patient_map VALUES (?, ?, ?, ?, ?)",
             patient_records,
         )
+
+    def _preserve_age_eligibility_under_shift(self) -> None:
         self.connection.execute("""
-            CREATE TABLE patients AS
-            SELECT patient_id, birth_date + shift_days AS birth_date,
-                   death_date + shift_days AS death_date
-            FROM patient_map
+            CREATE TEMP TABLE safe_patient_shifts AS
+            WITH first_metformin AS (
+                SELECT patient_id, min(start_date) AS first_date
+                FROM valid_medications
+                WHERE lower(coalesce(drug_name, '')) = 'metformin'
+                GROUP BY patient_id
+            ), patient_age AS (
+                SELECT p.patient_id, p.birth_date, f.first_date,
+                       f.first_date >= p.birth_date + INTERVAL '18 years' AS age_eligible
+                FROM patient_map p JOIN first_metformin f USING (patient_id)
+            ), candidates AS (
+                SELECT range AS shift_days FROM range(-365, 366) WHERE range <> 0
+            ), safe_candidates AS (
+                SELECT a.patient_id, c.shift_days
+                FROM patient_age a CROSS JOIN candidates c
+                WHERE (a.first_date + c.shift_days >=
+                       a.birth_date + c.shift_days + INTERVAL '18 years') = a.age_eligible
+            ), ranked AS (
+                SELECT patient_id, shift_days,
+                       row_number() OVER (
+                           PARTITION BY patient_id ORDER BY hash(patient_id, shift_days), shift_days
+                       ) AS preference
+                FROM safe_candidates
+            )
+            SELECT patient_id, shift_days FROM ranked WHERE preference = 1
+        """)
+        missing = self.connection.execute("""
+            SELECT count(*) FROM (
+                SELECT patient_id FROM valid_medications
+                WHERE lower(coalesce(drug_name, '')) = 'metformin'
+                GROUP BY patient_id
+            ) m LEFT JOIN safe_patient_shifts s USING (patient_id)
+            WHERE s.patient_id IS NULL
+        """).fetchone()[0]
+        if missing:
+            raise RuntimeError("Could not find a date shift that preserves age eligibility.")
+        self.connection.execute("""
+            UPDATE patient_map AS p SET shift_days = s.shift_days
+            FROM safe_patient_shifts AS s WHERE p.patient_id = s.patient_id
         """)
 
     def _child_stage(self, table: str, date_column: str, with_stop: bool = False) -> None:
@@ -233,6 +278,15 @@ class DuckDBStore:
             FROM valid_conditions v JOIN patient_map p USING (patient_id)
         """)
 
+    def _persist_medications(self) -> None:
+        self.connection.execute("""
+            CREATE TABLE medications AS
+            SELECT v.patient_id, v.code, v.drug_name,
+                   v.start_date + p.shift_days AS start_date,
+                   v.stop_date + p.shift_days AS stop_date
+            FROM valid_medications v JOIN patient_map p USING (patient_id)
+        """)
+
     def _build_medications(self) -> None:
         self._child_stage("medications", "START", with_stop=True)
         self.metrics["blank_medication_stop_dates"] = self.connection.execute(
@@ -266,13 +320,6 @@ class DuckDBStore:
             CREATE TEMP TABLE valid_medications AS
             SELECT patient_id, code, start_date, stop_date, drug_name
             FROM medication_ranked WHERE duplicate_rank = 1
-        """)
-        self.connection.execute("""
-            CREATE TABLE medications AS
-            SELECT v.patient_id, v.code, v.drug_name,
-                   v.start_date + p.shift_days AS start_date,
-                   v.stop_date + p.shift_days AS stop_date
-            FROM valid_medications v JOIN patient_map p USING (patient_id)
         """)
 
     def _build_observations(self) -> None:
