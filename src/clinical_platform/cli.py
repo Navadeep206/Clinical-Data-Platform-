@@ -1,0 +1,60 @@
+"""Command-line interface for the clinical data pipeline."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import duckdb
+
+from clinical_platform.application import run_pipeline
+from clinical_platform.infrastructure import DuckDBStore, PrivacySuppressed
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="clinical-platform")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    run = commands.add_parser("run", help="ingest, normalize, de-identify, and answer the research question")
+    run.add_argument("--data-dir", type=Path, required=True, help="folder containing the four source CSV files")
+    run.add_argument("--output-dir", type=Path, default=Path("build"))
+
+    count = commands.add_parser("count", help="run a privacy-thresholded aggregate query")
+    count.add_argument("--database", type=Path, default=Path("build/clinical.duckdb"))
+    count.add_argument("--kind", choices=("diagnosis", "lab", "drug"), required=True)
+    count.add_argument("--value", required=True, help="SNOMED/LOINC code or normalized drug name")
+    count.add_argument("--greater-than", type=float, help="optional numeric threshold for a lab query")
+    return parser
+
+
+def main() -> int:
+    args = _parser().parse_args()
+    if args.command == "run":
+        try:
+            summary = run_pipeline(args.data_dir, args.output_dir)
+        except (FileNotFoundError, FileExistsError, ValueError, RuntimeError, duckdb.Error) as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 1
+        answer = summary["research_answer"]
+        shown = "SUPPRESSED (<10)" if answer is None else str(answer)
+        print(f"Research answer: {shown}")
+        print(f"Outputs: {args.output_dir.resolve()}")
+        return 0
+
+    try:
+        with DuckDBStore(args.database, read_only=True) as store:
+            result = store.safe_count(args.kind, args.value, args.greater_than)
+    except PrivacySuppressed:
+        print("SUPPRESSED (<10)")
+        return 2
+    except (FileNotFoundError, ValueError, duckdb.Error) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    print(json.dumps({"count": result}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

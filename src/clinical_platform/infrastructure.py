@@ -1,0 +1,427 @@
+"""DuckDB adapter for fast, set-based ingestion and aggregate queries."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import duckdb
+
+from clinical_platform.domain import HBA1C_CODE, HBA1C_UNIT, UNIT_CONVERSION, normalize_unit, patient_shift_days
+
+
+FILES = ("patients", "conditions", "medications", "observations")
+
+
+def _ident(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _text(alias: str, column: str) -> str:
+    return f"NULLIF(TRIM({alias}.{_ident(column)}), '')"
+
+
+def _date(alias: str, column: str) -> str:
+    value = _text(alias, column)
+    return f"COALESCE(TRY_CAST(substr({value}, 1, 10) AS DATE), TRY_CAST({value} AS TIMESTAMP)::DATE)"
+
+
+class DuckDBStore:
+    def __init__(self, path: Path, read_only: bool = False):
+        if read_only and not path.is_file():
+            raise FileNotFoundError(f"Database not found: {path}")
+        self.connection = duckdb.connect(str(path), read_only=read_only)
+        if not read_only:
+            self.connection.execute("CREATE TABLE audit (source_file VARCHAR, source_row BIGINT, reason VARCHAR)")
+        self.metrics: dict[str, int] = {}
+
+    def __enter__(self) -> "DuckDBStore":
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self.connection.close()
+
+    def _raw_table(self, name: str, data_dir: Path) -> None:
+        path = data_dir / f"{name}.csv"
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing required input: {path}")
+        self.connection.execute(
+            f"CREATE TEMP TABLE raw_{name} AS "
+            "SELECT row_number() OVER () AS source_row, * "
+            "FROM read_csv_auto(?, header=true, all_varchar=true)",
+            [str(path)],
+        )
+        self.metrics[f"{name}_source_rows"] = self.connection.execute(
+            f"SELECT count(*) FROM raw_{name}"
+        ).fetchone()[0]
+
+    def _column(self, table: str, *candidates: str) -> str:
+        columns = {row[0].casefold(): row[0] for row in self.connection.execute(
+            f"SELECT * FROM raw_{table} LIMIT 0"
+        ).description}
+        for candidate in candidates:
+            if candidate.casefold() in columns:
+                return columns[candidate.casefold()]
+        raise ValueError(f"{table}.csv is missing a required column: {' / '.join(candidates)}")
+
+    def _audit(self, file: str, condition: str, reason: str, table: str) -> None:
+        self.connection.execute(
+            f"INSERT INTO audit SELECT ?, source_row, ? FROM {table} WHERE {condition}",
+            [file, reason],
+        )
+
+    def build(self, data_dir: Path) -> None:
+        for name in FILES:
+            self._raw_table(name, data_dir)
+        self._build_patients()
+        self._build_conditions()
+        self._build_medications()
+        self._build_observations()
+
+    def _build_patients(self) -> None:
+        id_col = self._column("patients", "Id", "PATIENT")
+        birth_col = self._column("patients", "BIRTHDATE", "BIRTH_DATE")
+        death_col = self._column("patients", "DEATHDATE", "DEATH_DATE")
+        self.connection.execute(f"""
+            CREATE TEMP TABLE patient_stage AS
+            SELECT source_row, {_text('r', id_col)} AS source_id,
+                   {_date('r', birth_col)} AS birth_date,
+                   {_date('r', death_col)} AS death_date,
+                   {_text('r', death_col)} AS death_source
+            FROM raw_patients r
+        """)
+        self.metrics["blank_patient_death_dates"] = self.connection.execute(
+            "SELECT count(*) FROM patient_stage WHERE death_source IS NULL"
+        ).fetchone()[0]
+        self._audit("patients.csv", "source_id IS NULL", "missing_patient_id", "patient_stage")
+        self._audit("patients.csv", "source_id IS NOT NULL AND birth_date IS NULL", "missing_or_invalid_birth_date", "patient_stage")
+        self._audit("patients.csv", "death_source IS NOT NULL AND death_date IS NULL", "invalid_death_date_nulled", "patient_stage")
+        self.connection.execute("""
+            CREATE TEMP TABLE patient_ranked AS
+            SELECT *, row_number() OVER (PARTITION BY source_id ORDER BY source_row) AS duplicate_rank
+            FROM patient_stage
+            WHERE source_id IS NOT NULL AND birth_date IS NOT NULL
+        """)
+        self._audit("patients.csv", "duplicate_rank > 1", "duplicate_patient_id", "patient_ranked")
+        self.connection.execute("""
+            CREATE TEMP TABLE patient_base AS
+            SELECT 'P' || lpad(row_number() OVER (ORDER BY source_id)::VARCHAR, 8, '0') AS patient_id,
+                   source_id, birth_date, death_date
+            FROM patient_ranked WHERE duplicate_rank = 1
+        """)
+        self.connection.execute("""
+            CREATE TEMP TABLE patient_map (
+                source_id VARCHAR, patient_id VARCHAR, birth_date DATE,
+                death_date DATE, shift_days INTEGER
+            )
+        """)
+        rows = self.connection.execute(
+            "SELECT source_id, patient_id, birth_date, death_date FROM patient_base ORDER BY patient_id"
+        ).fetchall()
+        self.connection.executemany(
+            "INSERT INTO patient_map VALUES (?, ?, ?, ?, ?)",
+            [(source_id, pid, birth, death, patient_shift_days(pid)) for source_id, pid, birth, death in rows],
+        )
+        self.connection.execute("""
+            CREATE TABLE patients AS
+            SELECT patient_id, birth_date + shift_days AS birth_date,
+                   death_date + shift_days AS death_date
+            FROM patient_map
+        """)
+
+    def _child_stage(self, table: str, date_column: str, with_stop: bool = False) -> None:
+        patient_col = self._column(table, "PATIENT", "Id")
+        code_col = self._column(table, "CODE", "LOINC", "RxNorm")
+        value_col = self._column(table, "DESCRIPTION", "VALUE") if table != "observations" else self._column(table, "VALUE")
+        date_col = self._column(table, date_column)
+        stop_expr = "NULL::DATE"
+        stop_source_expr = "NULL::VARCHAR"
+        if with_stop:
+            stop_col = self._column(table, "STOP", "END")
+            stop_expr = _date("r", stop_col)
+            stop_source_expr = _text("r", stop_col)
+        if table == "observations":
+            unit_col = self._column(table, "UNITS", "UNIT")
+            unit_expr = _text("r", unit_col)
+            description_expr = "NULL::VARCHAR"
+        else:
+            unit_expr = "NULL::VARCHAR"
+            description_expr = _text("r", value_col) if table == "medications" else "NULL::VARCHAR"
+        self.connection.execute(f"""
+            CREATE TEMP TABLE {table}_stage AS
+            SELECT source_row, {_text('r', patient_col)} AS source_id,
+                   {_text('r', code_col)} AS code,
+                   {_date('r', date_col)} AS start_date,
+                   {stop_expr} AS stop_date,
+                   {stop_source_expr} AS stop_source,
+                   {description_expr} AS description,
+                   {unit_expr} AS unit,
+                   {_text('r', value_col) if table == 'observations' else 'NULL::VARCHAR'} AS value_text,
+                   TRY_CAST({_text('r', value_col) if table == 'observations' else 'NULL::VARCHAR'} AS DOUBLE) AS numeric_value
+            FROM raw_{table} r
+        """)
+
+    def _audit_child_basics(self, table: str, source_file: str, require_date: bool = True) -> None:
+        self._audit(source_file, "source_id IS NULL", "missing_patient_reference", f"{table}_stage")
+        self._audit(source_file, "source_id IS NOT NULL AND source_id NOT IN (SELECT source_id FROM patient_map)", "unknown_patient", f"{table}_stage")
+        self._audit(source_file, "code IS NULL", "missing_code", f"{table}_stage")
+        if require_date:
+            self._audit(source_file, "start_date IS NULL", "missing_or_invalid_date", f"{table}_stage")
+
+    def _build_conditions(self) -> None:
+        self._child_stage("conditions", "START", with_stop=True)
+        self.metrics["blank_condition_stop_dates"] = self.connection.execute(
+            "SELECT count(*) FROM conditions_stage WHERE stop_source IS NULL"
+        ).fetchone()[0]
+        self._audit("conditions.csv", "stop_source IS NOT NULL AND stop_date IS NULL", "invalid_stop_date_nulled", "conditions_stage")
+        self._audit_child_basics("conditions", "conditions.csv")
+        self.connection.execute("""
+            CREATE TEMP TABLE condition_ranked AS
+            SELECT p.patient_id, s.code, s.start_date, s.stop_date, s.source_row,
+                   row_number() OVER (
+                     PARTITION BY p.patient_id, s.code, s.start_date, s.stop_date ORDER BY s.source_row
+                   ) AS duplicate_rank
+            FROM conditions_stage s JOIN patient_map p USING (source_id)
+            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+        """)
+        self._audit("conditions.csv", "duplicate_rank > 1", "duplicate_condition", "condition_ranked")
+        self.connection.execute("""
+            CREATE TEMP TABLE valid_conditions AS
+            SELECT patient_id, code, start_date, stop_date FROM condition_ranked WHERE duplicate_rank = 1
+        """)
+        self.connection.execute("""
+            CREATE TABLE conditions AS
+            SELECT v.patient_id, v.code, v.start_date + p.shift_days AS start_date,
+                   v.stop_date + p.shift_days AS stop_date
+            FROM valid_conditions v JOIN patient_map p USING (patient_id)
+        """)
+
+    def _build_medications(self) -> None:
+        self._child_stage("medications", "START", with_stop=True)
+        self.metrics["blank_medication_stop_dates"] = self.connection.execute(
+            "SELECT count(*) FROM medications_stage WHERE stop_source IS NULL"
+        ).fetchone()[0]
+        self._audit("medications.csv", "stop_source IS NOT NULL AND stop_date IS NULL", "invalid_stop_date_nulled", "medications_stage")
+        self._audit_child_basics("medications", "medications.csv")
+        self.connection.execute("""
+            CREATE TEMP TABLE medication_clean AS
+            SELECT p.patient_id, s.code, s.start_date, s.stop_date,
+                   CASE
+                     WHEN regexp_matches(lower(coalesce(s.description, '')), 'metformin|glucophage|fortamet|glumetza|riomet')
+                     THEN 'metformin'
+                     ELSE nullif(regexp_replace(lower(trim(s.description)),
+                          '\\s+[0-9]+(\\.[0-9]+)?\\s*(mg|mcg|g|ml|iu|units?|meq).*$', ''), '')
+                   END AS drug_name,
+                   s.source_row
+            FROM medications_stage s JOIN patient_map p USING (source_id)
+            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+        """)
+        self.connection.execute("""
+            CREATE TEMP TABLE medication_ranked AS
+            SELECT *, row_number() OVER (
+                PARTITION BY patient_id, code, start_date, stop_date, drug_name ORDER BY source_row
+            ) AS duplicate_rank FROM medication_clean
+        """)
+        self._audit("medications.csv", "duplicate_rank > 1", "duplicate_medication", "medication_ranked")
+        self.connection.execute("""
+            CREATE TEMP TABLE valid_medications AS
+            SELECT patient_id, code, start_date, stop_date, drug_name
+            FROM medication_ranked WHERE duplicate_rank = 1
+        """)
+        self.connection.execute("""
+            CREATE TABLE medications AS
+            SELECT v.patient_id, v.code, v.drug_name,
+                   v.start_date + p.shift_days AS start_date,
+                   v.stop_date + p.shift_days AS stop_date
+            FROM valid_medications v JOIN patient_map p USING (patient_id)
+        """)
+
+    def _build_observations(self) -> None:
+        self._child_stage("observations", "DATE")
+        self._audit_child_basics("observations", "observations.csv")
+        conversion_code, source_unit, target_unit, factor = UNIT_CONVERSION
+        self.metrics["blank_observation_values"] = self.connection.execute(
+            "SELECT count(*) FROM observations_stage WHERE value_text IS NULL"
+        ).fetchone()[0]
+        raw_units = self.connection.execute(
+            "SELECT DISTINCT unit FROM observations_stage WHERE unit IS NOT NULL"
+        ).fetchall()
+        self.connection.execute("CREATE TEMP TABLE unit_alias (source_unit VARCHAR, normalized_unit VARCHAR)")
+        self.connection.executemany(
+            "INSERT INTO unit_alias VALUES (?, ?)",
+            [(unit, normalize_unit(unit)) for (unit,) in raw_units],
+        )
+        self.connection.execute("""
+            CREATE TEMP VIEW observations_normalized AS
+            SELECT s.source_row, s.source_id, s.code, s.start_date, s.value_text,
+                   s.numeric_value, s.unit AS source_unit, a.normalized_unit AS unit
+            FROM observations_stage s LEFT JOIN unit_alias a ON s.unit = a.source_unit
+        """)
+        self.connection.execute(f"""
+            CREATE TEMP TABLE observation_units AS
+            WITH ranked_units AS (
+                SELECT code, unit, count(*) AS frequency,
+                       row_number() OVER (PARTITION BY code ORDER BY count(*) DESC, unit) AS rank
+                FROM observations_normalized s JOIN patient_map p USING (source_id)
+                WHERE code IS NOT NULL AND unit IS NOT NULL AND start_date IS NOT NULL
+                GROUP BY code, unit
+            ), canonical_units AS (
+                SELECT code, CASE WHEN code = {_literal(HBA1C_CODE)} THEN {_literal(HBA1C_UNIT)} ELSE unit END AS unit
+                FROM ranked_units WHERE rank = 1
+                UNION ALL
+                SELECT {_literal(HBA1C_CODE)}, {_literal(HBA1C_UNIT)}
+                WHERE NOT EXISTS (SELECT 1 FROM ranked_units WHERE code = {_literal(HBA1C_CODE)})
+            )
+            SELECT DISTINCT code, unit FROM canonical_units
+        """)
+        self.connection.execute(f"""
+            INSERT INTO audit
+            SELECT 'observations.csv', s.source_row, 'inconsistent_unit'
+            FROM observations_normalized s LEFT JOIN observation_units u USING (code)
+            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+              AND s.unit IS NOT NULL AND (u.unit IS NULL OR s.unit <> u.unit)
+              AND NOT (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)})
+        """)
+        self.connection.execute("""
+            INSERT INTO audit
+            SELECT 'observations.csv', s.source_row, 'numeric_value_missing_unit'
+            FROM observations_normalized s LEFT JOIN observation_units u USING (code)
+            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+              AND s.numeric_value IS NOT NULL AND s.unit IS NULL AND u.unit IS NULL
+        """)
+        self.connection.execute(f"""
+            CREATE TEMP TABLE observation_ranked AS
+            SELECT p.patient_id, s.code, s.start_date,
+                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL
+                        THEN CAST(s.numeric_value * {factor} AS VARCHAR) ELSE s.value_text END AS value_text,
+                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL
+                        THEN s.numeric_value * {factor} ELSE s.numeric_value END AS numeric_value,
+                   coalesce(u.unit, s.unit) AS unit, s.source_row,
+                   row_number() OVER (
+                     PARTITION BY p.patient_id, s.code, s.start_date,
+                                  CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL
+                                       THEN CAST(s.numeric_value * {factor} AS VARCHAR) ELSE s.value_text END,
+                                  coalesce(u.unit, s.unit) ORDER BY s.source_row
+                   ) AS duplicate_rank
+            FROM observations_normalized s
+            JOIN patient_map p USING (source_id)
+            LEFT JOIN observation_units u USING (code)
+            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+              AND (s.unit = u.unit OR (s.unit IS NULL AND (u.unit IS NOT NULL OR s.numeric_value IS NULL))
+                   OR (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)}))
+        """)
+        self._audit("observations.csv", "duplicate_rank > 1", "duplicate_observation", "observation_ranked")
+        self.connection.execute("""
+            CREATE TEMP VIEW valid_observations AS
+            SELECT patient_id, code, start_date, value_text, numeric_value, unit
+            FROM observation_ranked WHERE duplicate_rank = 1
+        """)
+        self.connection.execute("""
+            CREATE TABLE observations AS
+            SELECT v.patient_id, v.code, v.value_text, v.numeric_value, v.unit,
+                   v.start_date + p.shift_days AS observation_date
+            FROM valid_observations v JOIN patient_map p USING (patient_id)
+        """)
+        self.metrics["observation_rows_with_imputed_unit"] = self.connection.execute("""
+            SELECT count(*) FROM observations_normalized s JOIN observation_units u USING (code)
+            JOIN patient_map p USING (source_id)
+            WHERE s.source_unit IS NULL AND s.start_date IS NOT NULL AND s.code IS NOT NULL
+        """).fetchone()[0]
+        self.metrics["normalized_metformin_rows"] = self.connection.execute(
+            "SELECT count(*) FROM valid_medications WHERE drug_name = 'metformin'"
+        ).fetchone()[0]
+        self.metrics["medications_missing_description"] = self.connection.execute(
+            "SELECT count(*) FROM medications_stage WHERE description IS NULL"
+        ).fetchone()[0]
+
+    def _research_count(self, shifted: bool) -> int:
+        if shifted:
+            patients, conditions, medications, observations = "patients", "conditions", "medications", "observations"
+            obs_date = "o.observation_date"
+        else:
+            patients, conditions, medications, observations = "patient_map", "valid_conditions", "valid_medications", "valid_observations"
+            obs_date = "o.start_date"
+        return self.connection.execute(f"""
+            WITH first_metformin AS (
+                SELECT patient_id, min(start_date) AS first_date
+                FROM {medications}
+                WHERE lower(coalesce(drug_name, '')) = 'metformin'
+                GROUP BY patient_id
+            ), eligible AS (
+                SELECT f.patient_id, f.first_date
+                FROM first_metformin f JOIN {patients} p USING (patient_id)
+                WHERE f.first_date >= p.birth_date + INTERVAL '18 years'
+                  AND EXISTS (
+                    SELECT 1 FROM {conditions} c
+                    WHERE c.patient_id = f.patient_id AND c.code = '44054006'
+                  )
+            )
+            SELECT count(DISTINCT e.patient_id)
+            FROM eligible e
+            WHERE EXISTS (
+                SELECT 1 FROM {observations} o
+                WHERE o.patient_id = e.patient_id AND o.code = '4548-4'
+                  AND o.{obs_date.split('.')[-1]} > e.first_date
+                  AND o.numeric_value > 5.7 AND o.unit = '%'
+            )
+        """).fetchone()[0]
+
+    def verify_date_shift_invariance(self) -> tuple[int, int]:
+        return self._research_count(False), self._research_count(True)
+
+    def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
+        if threshold is not None and kind != "lab":
+            raise ValueError("--greater-than is only valid for lab queries")
+        if kind == "diagnosis":
+            sql, params = "SELECT count(DISTINCT patient_id) FROM conditions WHERE code = ?", [value]
+        elif kind == "drug":
+            sql, params = "SELECT count(DISTINCT patient_id) FROM medications WHERE lower(drug_name) = lower(?)", [value]
+        elif kind == "lab":
+            sql = "SELECT count(DISTINCT patient_id) FROM observations WHERE code = ? AND numeric_value IS NOT NULL"
+            params = [value]
+            if threshold is not None:
+                sql += " AND numeric_value > ?"
+                params.append(threshold)
+        else:
+            raise ValueError("count kind must be diagnosis, lab, or drug")
+        count = self.connection.execute(sql, params).fetchone()[0]
+        if count < 10:
+            raise PrivacySuppressed("Count suppressed because it is below 10.")
+        return count
+
+    def summary(self, answer: int) -> dict:
+        audit = self.connection.execute(
+            "SELECT reason, count(*) FROM audit GROUP BY reason ORDER BY reason"
+        ).fetchall()
+        rows = {
+            table: self.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+            for table in ("patients", "conditions", "medications", "observations")
+        }
+        return {
+            "accepted_rows": rows,
+            "audit_rows_by_reason": {reason: count for reason, count in audit},
+            "date_shift_invariance_verified": True,
+            "research_answer": answer if answer >= 10 else None,
+            "research_answer_suppressed": answer < 10,
+            "source_rows": {name: self.metrics[f"{name}_source_rows"] for name in FILES},
+            "normalization_metrics": {
+                key: value for key, value in self.metrics.items() if not key.endswith("_source_rows")
+            },
+        }
+
+    def export_audit(self, path: Path) -> None:
+        target = _literal(str(path))
+        self.connection.execute(
+            f"COPY (SELECT source_file, source_row, reason FROM audit ORDER BY source_file, source_row, reason) "
+            f"TO {target} (FORMAT CSV, HEADER TRUE)"
+        )
+
+
+class PrivacySuppressed(Exception):
+    """Raised when an aggregate could expose a group smaller than ten."""

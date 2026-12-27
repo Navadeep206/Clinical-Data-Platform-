@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import csv
+import tempfile
+import unittest
+from pathlib import Path
+
+from clinical_platform.application import run_pipeline
+from clinical_platform.infrastructure import DuckDBStore, PrivacySuppressed
+
+
+def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> None:
+    with path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(header)
+        writer.writerows(rows)
+
+
+def _fixture(folder: Path) -> None:
+    patients = []
+    conditions = []
+    medications = []
+    observations = []
+    for index in range(11):
+        patient_id = f"synthetic-{index}"
+        birth_date = "2005-01-01" if index == 10 else "1990-01-01"
+        patients.append([patient_id, birth_date, "", f"Test Person {index}", "Sample Street"])
+        conditions.append(["2020-01-01", "", patient_id, "44054006", "Diabetes"])
+        medications.append(["2020-01-10T22:00:00-08:00", "", patient_id, "rx-1", "Metformin Hydrochloride 500 mg Oral Tablet"])
+        observations.append(["2020-01-20T01:00:00Z", patient_id, "4548-4", "HbA1c", "6.1", "%"])
+
+    conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
+    conditions.append(["2020-01-01", "", "synthetic-0", "44054006", "Diabetes"])
+    medications.append(["not-a-date", "", "synthetic-0", "rx-1", "Metformin 500 mg Tablet"])
+    observations.append(["2020-02-01", "synthetic-0", "4548-4", "HbA1c", "8.0", "mg/dL"])
+    observations.append(["2020-02-01", "synthetic-0", "unitless-test", "Test", "2.0", ""])
+    for index in range(9):
+        conditions.append(["2021-01-01", "", f"synthetic-{index}", "SMALL-GROUP", "Small cohort"])
+
+    _write_csv(folder / "patients.csv", ["Id", "BIRTHDATE", "DEATHDATE", "FIRST", "ADDRESS"], patients)
+    _write_csv(folder / "conditions.csv", ["START", "STOP", "PATIENT", "CODE", "DESCRIPTION"], conditions)
+    _write_csv(folder / "medications.csv", ["START", "STOP", "PATIENT", "CODE", "DESCRIPTION"], medications)
+    _write_csv(folder / "observations.csv", ["DATE", "PATIENT", "CODE", "DESCRIPTION", "VALUE", "UNITS"], observations)
+
+
+class PipelineTests(unittest.TestCase):
+    def test_research_query_audit_privacy_and_date_shift(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data, output = root / "data", root / "build"
+            data.mkdir()
+            _fixture(data)
+
+            summary = run_pipeline(data, output)
+
+            self.assertEqual(summary["research_answer"], 10)
+            self.assertTrue(summary["date_shift_invariance_verified"])
+            self.assertEqual(summary["audit_rows_by_reason"]["unknown_patient"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["numeric_value_missing_unit"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["duplicate_condition"], 1)
+            self.assertNotIn("synthetic-0", (output / "audit.csv").read_text(encoding="utf-8"))
+            self.assertNotIn("Test Person", (output / "summary.json").read_text(encoding="utf-8"))
+
+            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
+                tables = {row[0] for row in store.connection.execute("SHOW TABLES").fetchall()}
+                self.assertEqual(tables, {"audit", "patients", "conditions", "medications", "observations"})
+                patient_columns = {
+                    row[1] for row in store.connection.execute("PRAGMA table_info('patients')").fetchall()
+                }
+                self.assertEqual(patient_columns, {"patient_id", "birth_date", "death_date"})
+
+    def test_small_aggregate_is_suppressed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data, output = root / "data", root / "build"
+            data.mkdir()
+            _fixture(data)
+            run_pipeline(data, output)
+
+            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
+                with self.assertRaises(PrivacySuppressed):
+                    store.safe_count("diagnosis", "SMALL-GROUP")
+
+
+if __name__ == "__main__":
+    unittest.main()

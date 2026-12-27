@@ -1,0 +1,19 @@
+# Mini Clinical Data Platform
+
+## Design
+
+The CLI delegates to one application pipeline. Domain rules stay separate from the DuckDB adapter, which uses set-based SQL to ingest the four CSV files. The output database stores only surrogate patient IDs and shifted dates; names, addresses, source IDs, and other direct identifiers remain in temporary staging tables and are not written to outputs.
+
+The query follows the brief: SNOMED `44054006` at any date, earliest metformin start, age at least 18 on that date, and LOINC `4548-4` greater than 5.7% on a later calendar date. A stable, per-patient date offset is applied across every retained date. The pipeline compares the answer before and after shifting and fails if it changes.
+
+## Data handling and limits
+
+Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units are recorded in `audit.csv` by source file and row number. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Metformin aliases are canonicalized and strengths are removed where recognizable. Other brand-to-generic mappings need a terminology source and are not guessed.
+
+Aggregate queries suppress counts below 10. This does not prevent differencing across repeated overlapping queries; a production API should track query history and deny risky combinations or use a privacy budget.
+
+The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 conditions, 371,210 medication rows, and 1,480,409 observations. The query returned **66**. Duplicate rows and incompatible units are listed in the audit report; the date-shift invariant passed.
+
+## AI use
+
+Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. The team should inspect the audit output and review all normalization rules against the supplied dataset before submission. `AI_LOG.md` records the fuller interaction and review notes.

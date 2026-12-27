@@ -1,0 +1,52 @@
+# Clinical Data Platform
+
+A small Python and DuckDB pipeline for the Dumroo clinical-data challenge. The code uses DuckDB SQL for bulk CSV processing; Python handles orchestration, stable pseudonyms, output files, and the CLI.
+
+The source data is the synthetic Synthea Coherent Data Set from MITRE, licensed CC BY 4.0. It is not included in this repository.
+
+## Run
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+pip install .
+clinical-platform run --data-dir /path/to/coherent-clinical-data-csv --output-dir build
+```
+
+The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite an existing output database. It writes a sanitized DuckDB database, `audit.csv`, and `summary.json`; source files and generated outputs are ignored by Git.
+
+## Aggregate query interface
+
+Counts under 10 are suppressed. Queries return aggregate counts only.
+
+```bash
+clinical-platform count --kind diagnosis --value 44054006
+clinical-platform count --kind drug --value metformin
+clinical-platform count --kind lab --value 4548-4 --greater-than 5.7
+```
+
+Run the included synthetic bad-input scenarios with:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Rules and safeguards
+
+- The research cohort uses SNOMED `44054006` at any date, the earliest metformin start date, age 18 or older on that date, and an HbA1c value over 5.7% on a later calendar date.
+- Dates are parsed to calendar dates before a deterministic per-patient shift is applied to every date in all four files. The pipeline compares the answer before and after shifting and stops if it changes.
+- Patient IDs are replaced with stable surrogate IDs. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
+- Duplicate rows and invalid references, required dates, codes, and incompatible units are recorded in `audit.csv` with source file, row number, and reason. Optional missing stop/death dates become null.
+- HbA1c code `4548-4` is normalized to `%`. For other tests, the most common normalized unit is used; blank units inherit it, while incompatible units and numeric rows with no inferable unit are rejected and audited.
+- Equivalent enzyme units `[iU]/L` and `U/L` are unified. The `10834-0` values in `g/dL` are converted to `g/L`. For LOINC `33914-3`, `mL/min` and `mL/min/{1.73_m2}` have different clinical meaning, so the minority unit is audited and excluded rather than guessed into the indexed scale.
+- Drug descriptions are lowercased, common metformin brands are mapped to `metformin`, and trailing strengths are removed where recognizable. Other brand-to-generic mappings are not inferred without a drug terminology file.
+- The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
+- The threshold blocks single small-count queries, but repeated overlapping queries can still reveal a person. A production service should track query history and reject differencing or overlapping cohort requests; for broader release, add a privacy budget and noisy aggregates.
+
+## Architecture
+
+`cli.py` is the interface, `application.py` orchestrates the use case, `domain.py` contains pure normalization and date-shift rules, and `infrastructure.py` owns DuckDB and CSV access. The domain has no DuckDB dependency.
+
+## AI log
+
+See [AI_LOG.md](AI_LOG.md). Review and update it with the team’s own verification and accepted or rejected suggestions before submission.
