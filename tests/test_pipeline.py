@@ -72,6 +72,16 @@ class DomainTests(unittest.TestCase):
             "Acetaminophen 325 MG / Dextromethorphan Hydrobromide 1 MG/ML / doxylamine succinate 0.417 MG/ML Oral Solution":
                 "acetaminophen / dextromethorphan hydrobromide / doxylamine succinate",
             "NDA020503 200 ACTUAT Albuterol 0.09 MG/ACTUAT Metered Dose Inhaler": "albuterol",
+            "12 HR Cefaclor 500 MG Extended Release Oral Tablet": "cefaclor",
+            "NuvaRing 0.12/0.015 MG per 24HR 21 Day Vaginal Ring":
+                "etonogestrel / ethinyl estradiol",
+            "168 HR Ethinyl Estradiol 0.00146 MG/HR / norelgestromin 0.00625 MG/HR Transdermal System":
+                "ethinyl estradiol / norelgestromin",
+            "Abuse-Deterrent 12 HR Oxycodone Hydrochloride 15 MG Extended Release Oral Tablet":
+                "oxycodone hydrochloride",
+            "Kyleena intrauterine system": "levonorgestrel",
+            "Verzenio": "abemaciclib",
+            "Pulmozyme (dornase alfa)": "dornase alfa",
             "Not metformin supplement": "not metformin supplement",
         }
         for source, expected in examples.items():

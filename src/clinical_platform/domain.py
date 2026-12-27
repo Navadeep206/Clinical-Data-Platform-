@@ -22,18 +22,24 @@ _BRAND_DRUG_NAMES = {
     "norinyl": "norethindrone / mestranol",
     "ortho tri-cyclen": "norgestimate / ethinyl estradiol",
     "estrostep fe": "norethindrone acetate / ethinyl estradiol / ferrous fumarate",
+    "nuvaring": "etonogestrel / ethinyl estradiol",
+    "kyleena": "levonorgestrel",
+    "liletta": "levonorgestrel",
+    "mirena": "levonorgestrel",
+    "verzenio": "abemaciclib",
+    "pulmozyme": "dornase alfa",
 }
 _BRAND_PREFIXES = tuple(sorted(_BRAND_DRUG_NAMES, key=len, reverse=True))
 _STRENGTH = re.compile(
     r"\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu|unt|units?|meq|actuat)"
-    r"(?:\s*/\s*(?:\d+(?:\.\d+)?\s*)?(?:mg|mcg|g|ml|iu|unt|units?|actuat))?\b",
+    r"(?:\s*/\s*(?:\d+(?:\.\d+)?\s*)?(?:mg|mcg|g|ml|iu|unt|units?|actuat|hr))?\b",
     re.IGNORECASE,
 )
 _DOSAGE_FORM = re.compile(
     r"\b(?:oral|injectable|intravenous|intramuscular|subcutaneous|topical|mucosal|"
     r"inhalant|extended release|delayed release|dry powder|metered dose|prefilled syringe|"
     r"chewable|tablet|capsule|inhaler|solution|suspension|injection|spray|prefilled|"
-    r"actuat|day pack|release|pack)\b",
+    r"actuat|day pack|release|transdermal system|vaginal ring|ring|pack)\b",
     re.IGNORECASE,
 )
 
@@ -69,7 +75,9 @@ def normalize_drug_name(value: str | None) -> str | None:
         if name == brand or name.startswith(brand + " "):
             return _BRAND_DRUG_NAMES[brand]
 
-    # Metformin in this dataset has a known 24-hour formulation prefix.
+    # Remove formulation intervals that precede the ingredient in RxNorm labels.
+    name = re.sub(r"^(?:(?:abuse-deterrent\s+)?\d+\s*hr\s+)+", "", name)
+    # Metformin in this dataset also has a known 24-hour formulation prefix.
     name = re.sub(r"^24\s*hr\s+", "", name)
     if re.match(r"^(?:metformin|glucophage|fortamet|glumetza|riomet)(?:[^a-z]|$)", name):
         return "metformin"
