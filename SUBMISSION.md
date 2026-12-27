@@ -18,6 +18,28 @@ Aggregate queries suppress counts below 10. This does not prevent differencing a
 
 The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 conditions, 371,210 medication rows, and 1,480,409 observations. The query returned **66**. Duplicate rows and incompatible units are listed in the audit report; the date-shift invariant passed.
 
+## Demo
+
+Captured with the supplied dataset and the project virtual environment active:
+
+```console
+$ clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-demo
+Research answer: 66
+Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-demo
+
+$ clinical-platform count --database ./build-demo/clinical.duckdb --kind diagnosis --value 44054006
+{"count": 382}
+
+$ python -m unittest discover -s tests -v
+test_research_query_audit_privacy_and_date_shift (test_pipeline.PipelineTests.test_research_query_audit_privacy_and_date_shift) ... ok
+test_small_aggregate_is_suppressed (test_pipeline.PipelineTests.test_small_aggregate_is_suppressed) ... ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 0.147s
+
+OK
+```
+
 ## AI use
 
 Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. The team should inspect the audit output and review all normalization rules against the supplied dataset before submission. `AI_LOG.md` records the fuller interaction and review notes.
