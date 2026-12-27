@@ -49,7 +49,8 @@ def _fixture(folder: Path) -> None:
     observations.append(["2020-03-01", "synthetic-0", "unit-skew", "Test", "1", "alpha-unit"])
     observations.extend([
         ["2020-03-01", "synthetic-1", "unit-skew", "Test", "2", "zeta-unit"],
-        ["2020-03-01", "synthetic-1", "unit-skew", "Test", "2", "zeta-unit"],
+        ["2020-03-02", "synthetic-1", "unit-skew", "Test", "3", "zeta-unit"],
+        ["2020-03-02", "synthetic-1", "unit-skew", "Test", "3", "zeta-unit"],
     ])
     for index in range(9):
         conditions.append(["2021-01-01", "", f"synthetic-{index}", "SMALL-GROUP", "Small cohort"])
@@ -78,7 +79,7 @@ class PipelineTests(unittest.TestCase):
                     store.connection.execute(
                         "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
                     ).fetchall(),
-                    [("alpha-unit",)],
+                    [("zeta-unit",)],
                 )
                 self.assertEqual(
                     store.connection.execute(
@@ -88,7 +89,7 @@ class PipelineTests(unittest.TestCase):
                 )
             self.assertEqual(summary["audit_rows_by_reason"]["unknown_patient"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 2)
             self.assertEqual(summary["audit_rows_by_reason"]["numeric_value_missing_unit"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["duplicate_condition"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["unit_conversion_overflow"], 1)

@@ -174,7 +174,8 @@ class DuckDBStore:
                        f.first_date >= p.birth_date + INTERVAL '18 years' AS age_eligible
                 FROM patient_map p JOIN first_metformin f USING (patient_id)
             ), candidates AS (
-                SELECT range AS shift_days FROM range(-365, 366) WHERE range <> 0
+                SELECT CAST(range AS INTEGER) AS shift_days
+                FROM range(-365, 366) WHERE range <> 0
             ), safe_candidates AS (
                 SELECT a.patient_id, c.shift_days
                 FROM patient_age a CROSS JOIN candidates c
