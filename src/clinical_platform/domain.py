@@ -26,6 +26,7 @@ _BRAND_DRUG_NAMES = {
     "kyleena": "levonorgestrel",
     "liletta": "levonorgestrel",
     "mirena": "levonorgestrel",
+    "janumet": "sitagliptin / metformin",
     "verzenio": "abemaciclib",
     "pulmozyme": "dornase alfa",
 }
@@ -75,28 +76,26 @@ def normalize_drug_name(value: str | None) -> str | None:
         if name == brand or name.startswith(brand + " "):
             return _BRAND_DRUG_NAMES[brand]
 
-    # Remove formulation intervals that precede the ingredient in RxNorm labels.
-    name = re.sub(r"^(?:(?:abuse-deterrent\s+)?\d+\s*hr\s+)+", "", name)
-    # Metformin in this dataset also has a known 24-hour formulation prefix.
-    name = re.sub(r"^24\s*hr\s+", "", name)
-    # Combination labels can place metformin after another ingredient. Match
-    # only at the start of a slash-delimited ingredient, not arbitrary prose.
-    ingredient_parts = re.split(r"\s*/\s*", name)
-    if any(
-        re.match(r"^(?:metformin|glucophage|fortamet|glumetza|riomet)(?:[^a-z]|$)", part.strip())
-        for part in ingredient_parts
-    ):
-        return "metformin"
-
     name = re.sub(r"\[[^\]]*\]", " ", name)
     name = re.sub(r"\bnda\d+\b", " ", name)
-    name = _STRENGTH.sub(" ", name)
-    name = _DOSAGE_FORM.sub(" ", name)
-    name = re.sub(r"\b(?:hr|day)\b", " ", name)
-    name = re.sub(r"\s*/\s*", " / ", name)
-    name = re.sub(r"\s+", " ", name).strip(" /-")
-    name = re.sub(r"\s*/\s*", " / ", name)
-    return name or None
+    # Slash-separated ingredient components may each carry their own time
+    # release prefix, strength, and dosage form. Keep every ingredient.
+    ingredient_parts = re.split(r"\s+/\s+", name)
+    normalized_parts = []
+    for part in ingredient_parts:
+        part = re.sub(r"^(?:(?:abuse-deterrent\s+)?\d+\s*hr\s+)+", "", part)
+        part = re.sub(r"^24\s*hr\s+", "", part)
+        part = _STRENGTH.sub(" ", part)
+        part = _DOSAGE_FORM.sub(" ", part)
+        part = re.sub(r"\b(?:hr|day)\b", " ", part)
+        part = re.sub(r"[()]", " ", part)
+        part = re.sub(r"\s+", " ", part).strip(" /-")
+        if re.match(r"^(?:metformin|glucophage|fortamet|glumetza|riomet)(?:[^a-z]|$)", part):
+            part = "metformin"
+        if part:
+            normalized_parts.append(part)
+    normalized = " / ".join(normalized_parts)
+    return normalized or None
 
 
 def patient_shift_days(pseudonym: str) -> int:

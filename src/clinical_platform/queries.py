@@ -33,7 +33,7 @@ class DuckDBQueryService:
             WITH first_metformin AS (
                 SELECT patient_id, min(start_date) AS first_date
                 FROM {medications}
-                WHERE lower(coalesce(drug_name, '')) = 'metformin'
+                WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
                 GROUP BY patient_id
             ), eligible AS (
                 SELECT f.patient_id, f.first_date
@@ -73,7 +73,9 @@ class DuckDBQueryService:
         if kind == "diagnosis":
             sql, params = "SELECT count(DISTINCT patient_id) FROM conditions WHERE code = ?", [value]
         elif kind == "drug":
-            sql, params = "SELECT count(DISTINCT patient_id) FROM medications WHERE lower(drug_name) = lower(?)", [value]
+            sql = "SELECT count(DISTINCT patient_id) FROM medications " \
+                  "WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), lower(?))"
+            params = [value]
         elif kind == "lab":
             sql = "SELECT count(DISTINCT patient_id) FROM observations WHERE code = ? AND numeric_value IS NOT NULL"
             params = [value]

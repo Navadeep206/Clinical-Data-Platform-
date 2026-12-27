@@ -54,7 +54,7 @@ Across the four source files, patient IDs, child patient references, codes, and 
 
 For `33914-3`, 17,164 observations use `mL/min/{1.73_m2}` and 14,640 use `mL/min`; the latter are excluded under the canonical-unit rule. For HbA1c `4548-4`, all 31,234 source rows use `%`.
 
-Nonnumeric and non-finite observation values are excluded from the persisted table. One row can match more than one validation rule; audit export keeps one deterministic primary reason per affected source row. Audit rows are sorted by opaque reference, not source row, so file order does not reveal source order. Imputed-unit metrics count retained, deduplicated observations only.
+Nonnumeric and non-finite observation values are excluded from the persisted table and do not vote for a code's canonical unit. The `non_numeric_observation_rows_excluded` metric counts only rows with a known patient and valid code/date. One row can match more than one validation rule; audit export keeps one deterministic primary reason per affected source row. Audit rows are sorted by opaque reference, not source row, so file order does not reveal source order. Imputed-unit metrics count retained, deduplicated observations only. Drug normalization retains each known ingredient in a combination, and `count --kind drug` matches an individual ingredient component.
 
 ## Persistence boundary
 

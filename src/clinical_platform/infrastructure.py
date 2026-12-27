@@ -201,7 +201,7 @@ class DuckDBStore:
             WITH first_metformin AS (
                 SELECT patient_id, min(start_date) AS first_date
                 FROM valid_medications
-                WHERE lower(coalesce(drug_name, '')) = 'metformin'
+                WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
                 GROUP BY patient_id
             ), patient_age AS (
                 SELECT p.patient_id, p.birth_date, f.first_date,
@@ -227,7 +227,7 @@ class DuckDBStore:
         missing = self.connection.execute("""
             SELECT count(*) FROM (
                 SELECT patient_id FROM valid_medications
-                WHERE lower(coalesce(drug_name, '')) = 'metformin'
+                WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
                 GROUP BY patient_id
             ) m LEFT JOIN safe_patient_shifts s USING (patient_id)
             WHERE s.patient_id IS NULL
@@ -368,9 +368,6 @@ class DuckDBStore:
         self._child_stage("observations", "DATE")
         self._audit_child_basics("observations", "observations.csv")
         conversion_code, source_unit, target_unit, factor = UNIT_CONVERSION
-        self.metrics["observations_without_numeric_value"] = self.connection.execute(
-            "SELECT count(*) FROM observations_stage WHERE value_text IS NULL"
-        ).fetchone()[0]
         self._audit(
             "observations.csv",
             "source_value IS NOT NULL AND TRY_CAST(source_value AS DOUBLE) IS NULL",
@@ -411,6 +408,7 @@ class DuckDBStore:
                                 s.numeric_value, s.unit
                 FROM observations_normalized s JOIN patient_map p USING (source_id)
                 WHERE s.code IS NOT NULL AND s.unit IS NOT NULL AND s.start_date IS NOT NULL
+                  AND s.numeric_value IS NOT NULL
             ), ranked_units AS (
                 SELECT code, unit, count(*) AS frequency,
                        row_number() OVER (PARTITION BY code ORDER BY count(*) DESC, unit) AS rank
@@ -435,6 +433,7 @@ class DuckDBStore:
             SELECT 'observations.csv', s.source_row, 'inconsistent_unit'
             FROM observations_normalized s LEFT JOIN observation_units u USING (code)
             WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+              AND s.numeric_value IS NOT NULL
               AND s.unit IS NOT NULL AND (u.unit IS NULL OR s.unit <> u.unit)
               AND NOT (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)})
         """)
@@ -484,8 +483,14 @@ class DuckDBStore:
             SELECT count(*) FROM observation_ranked
             WHERE duplicate_rank = 1 AND source_unit IS NULL AND unit IS NOT NULL
         """).fetchone()[0]
+        self.metrics["non_numeric_observation_rows_excluded"] = self.connection.execute("""
+            SELECT count(*) FROM observations_normalized s
+            JOIN patient_map p USING (source_id)
+            WHERE s.numeric_value IS NULL AND s.code IS NOT NULL AND s.start_date IS NOT NULL
+        """).fetchone()[0]
         self.metrics["normalized_metformin_rows"] = self.connection.execute(
-            "SELECT count(*) FROM valid_medications WHERE drug_name = 'metformin'"
+            "SELECT count(*) FROM valid_medications "
+            "WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')"
         ).fetchone()[0]
         self.metrics["medications_missing_description"] = self.connection.execute(
             "SELECT count(*) FROM medications_stage WHERE description IS NULL"

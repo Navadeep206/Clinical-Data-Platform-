@@ -3,15 +3,15 @@
 Captured from the supplied synthetic dataset using the project virtual environment.
 
 ```console
-$ .venv312/bin/clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-review-current
+$ .venv312/bin/clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-followup-review
 Research answer: 66
-Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-review-current
+Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-followup-review
 
-$ .venv312/bin/clinical-platform count --database ./build-review-current/clinical.duckdb --kind diagnosis --value 44054006
+$ .venv312/bin/clinical-platform count --database ./build-followup-review/clinical.duckdb --kind diagnosis --value 44054006
 {"count": 382}
 
-$ .venv312/bin/clinical-platform audit locate --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-review-current --record-ref 005556fc279339b1d2f816c84b25bb6584511de88f63f4696c0b81bbfeb1f8c8
-{"source_file": "medications.csv", "source_row": 128041}
+$ .venv312/bin/clinical-platform audit locate --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-followup-review --record-ref 01a374d882e4a87c35713e1123830680b052f792a21eb339a7371d13ef379cbb
+{"source_file": "medications.csv", "source_row": 89816}
 
 $ .venv312/bin/python -m unittest discover -s tests -v
 test_drug_name_normalization (test_pipeline.DomainTests.test_drug_name_normalization) ... ok
@@ -27,7 +27,7 @@ test_research_answer_and_date_shift_invariance (test_pipeline.PipelineTests.test
 test_unknown_patient_reference_is_rejected_and_audited (test_pipeline.PipelineTests.test_unknown_patient_reference_is_rejected_and_audited) ... ok
 
 ----------------------------------------------------------------------
-Ran 11 tests in 0.858s
+Ran 11 tests in 0.947s
 
 OK
 ```

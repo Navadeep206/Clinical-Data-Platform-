@@ -36,6 +36,7 @@ def _fixture(folder: Path) -> None:
         observation_date = "2018-03-01" if index == 11 else "2020-01-20T01:00:00Z"
         conditions.append([condition_date, "", patient_id, "44054006", "Diabetes"])
         medications.append([medication_date, "", patient_id, "rx-1", "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet"])
+        medications.append([medication_date, "", patient_id, "rx-combination", "Glyburide 5 MG / Metformin 500 MG Oral Tablet"])
         observations.append([observation_date, patient_id, "4548-4", "HbA1c", "6.1", "%"])
 
     conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
@@ -52,6 +53,8 @@ def _fixture(folder: Path) -> None:
         ["2020-04-01", "synthetic-0", "text-result", "Qualitative", "Positive", "text"],
         ["2020-04-01", "synthetic-0", "text-result", "Qualitative", "Negative", "text"],
         ["2020-04-02", "synthetic-0", "10834-0", "Bad qualitative", "not numeric", "g/dL"],
+        ["2020-04-03", "synthetic-0", "unit-text-vote", "Text-only", "Positive", "alpha-unit"],
+        ["2020-04-04", "synthetic-0", "unit-text-vote", "Numeric", "2", "zeta-unit"],
     ])
     observations.append(["2020-03-01", "synthetic-0", "unit-skew", "Test", "1", "alpha-unit"])
     observations.extend([
@@ -91,8 +94,9 @@ class DomainTests(unittest.TestCase):
             "Verzenio": "abemaciclib",
             "Pulmozyme (dornase alfa)": "dornase alfa",
             "Not metformin supplement": "not metformin supplement",
-            "Glyburide 5 MG / Metformin Hydrochloride 500 MG Oral Tablet": "metformin",
-            "Janumet (sitagliptin / metformin)": "metformin",
+            "Glyburide 5 MG / Metformin Hydrochloride 500 MG Oral Tablet": "glyburide / metformin",
+            "Janumet (sitagliptin / metformin)": "sitagliptin / metformin",
+            "Glyburide / 24 HR Metformin 500 MG Oral Tablet": "glyburide / metformin",
         }
         for source, expected in examples.items():
             with self.subTest(source=source):
@@ -111,7 +115,11 @@ class PipelineTests(unittest.TestCase):
     def test_research_answer_and_date_shift_invariance(self) -> None:
         self.assertEqual(self.summary["research_answer"], 11)
         self.assertTrue(self.summary["date_shift_invariance_verified"])
-        self.assertEqual(self.summary["normalization_metrics"]["normalized_metformin_rows"], 12)
+        self.assertEqual(self.summary["normalization_metrics"]["normalized_metformin_rows"], 24)
+        self.assertEqual(self.summary["normalization_metrics"]["non_numeric_observation_rows_excluded"], 4)
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            self.assertEqual(store.queries.safe_count("drug", "glyburide"), 12)
+            self.assertEqual(store.queries.safe_count("drug", "metformin"), 12)
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
             self.assertEqual(
                 store.connection.execute(
@@ -131,6 +139,18 @@ class PipelineTests(unittest.TestCase):
                     "SELECT drug_name FROM medications WHERE code = 'rx-decoy'"
                 ).fetchone()[0],
                 "not metformin supplement",
+            )
+            self.assertEqual(
+                store.connection.execute(
+                    "SELECT drug_name FROM medications WHERE code = 'rx-combination' LIMIT 1"
+                ).fetchone()[0],
+                "glyburide / metformin",
+            )
+            self.assertEqual(
+                store.connection.execute(
+                    "SELECT unit FROM observations WHERE code = 'unit-text-vote'"
+                ).fetchone()[0],
+                "zeta-unit",
             )
         self.assertEqual(self.summary["normalization_metrics"]["observation_rows_with_imputed_unit"], 1)
 
@@ -158,14 +178,15 @@ class PipelineTests(unittest.TestCase):
 
     def test_opaque_audit_reference_can_locate_source_row_locally(self) -> None:
         with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
-            event = next(
+            events = [
                 row for row in csv.DictReader(stream)
                 if row["source_file"] == "conditions.csv" and row["reason"] == "unknown_patient"
-            )
-        self.assertEqual(
-            locate_audit_record(self.output, self.data, event["record_ref"]),
-            ("conditions.csv", 14),
-        )
+            ]
+        located_rows = {
+            locate_audit_record(self.output, self.data, event["record_ref"])
+            for event in events
+        }
+        self.assertEqual(located_rows, {("conditions.csv", 13), ("conditions.csv", 14)})
 
     def test_bad_input_rows_are_audited_without_identifiers(self) -> None:
         expected = {
