@@ -62,7 +62,7 @@ def _fixture(folder: Path) -> None:
     _write_csv(folder / "observations.csv", ["DATE", "PATIENT", "CODE", "DESCRIPTION", "VALUE", "UNITS"], observations)
 
 
-class PipelineTests(unittest.TestCase):
+class DomainTests(unittest.TestCase):
     def test_drug_name_normalization(self) -> None:
         examples = {
             "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet": "metformin",
@@ -78,78 +78,74 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assertEqual(normalize_drug_name(source), expected)
 
-    def test_research_query_audit_privacy_and_date_shift(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            data, output = root / "data", root / "build"
-            data.mkdir()
-            _fixture(data)
+class PipelineTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.data, self.output = root / "data", root / "build"
+        self.data.mkdir()
+        _fixture(self.data)
+        self.summary = run_pipeline(self.data, self.output)
 
-            summary = run_pipeline(data, output)
-
-            self.assertEqual(summary["research_answer"], 11)
-            self.assertTrue(summary["date_shift_invariance_verified"])
-            self.assertEqual(summary["normalization_metrics"]["normalized_metformin_rows"], 12)
-            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
-                self.assertIsInstance(store._research_patient_ids(True), set)
-                self.assertEqual(
-                    store.connection.execute(
-                        "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
-                    ).fetchall(),
-                    [("zeta-unit",)],
-                )
-                self.assertEqual(
-                    store.connection.execute(
-                        "SELECT drug_name FROM medications WHERE code = 'rx-decoy'"
-                    ).fetchone()[0],
-                    "not metformin supplement",
-                )
-            self.assertEqual(summary["audit_rows_by_reason"]["unknown_patient"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 2)
-            self.assertEqual(summary["audit_rows_by_reason"]["numeric_value_missing_unit"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["duplicate_condition"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["unit_conversion_overflow"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["death_before_birth_nulled"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["condition_stop_before_start"], 1)
-            self.assertEqual(summary["audit_rows_by_reason"]["medication_stop_before_start"], 1)
-            with (output / "audit.csv").open(newline="", encoding="utf-8") as stream:
-                audit_rows = list(csv.DictReader(stream))
+    def test_research_answer_and_date_shift_invariance(self) -> None:
+        self.assertEqual(self.summary["research_answer"], 11)
+        self.assertTrue(self.summary["date_shift_invariance_verified"])
+        self.assertEqual(self.summary["normalization_metrics"]["normalized_metformin_rows"], 12)
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            self.assertIsInstance(store._research_patient_ids(True), set)
             self.assertEqual(
-                len(audit_rows), sum(summary["audit_rows_by_reason"].values())
+                store.connection.execute(
+                    "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
+                ).fetchall(),
+                [("zeta-unit",)],
             )
             self.assertEqual(
-                {row["reason"] for row in audit_rows},
-                set(summary["audit_rows_by_reason"]),
+                store.connection.execute(
+                    "SELECT drug_name FROM medications WHERE code = 'rx-decoy'"
+                ).fetchone()[0],
+                "not metformin supplement",
             )
-            self.assertTrue(all(len(row["record_ref"]) == 64 for row in audit_rows))
-            self.assertNotIn("source_row", audit_rows[0])
-            self.assertNotIn("synthetic-0", (output / "audit.csv").read_text(encoding="utf-8"))
-            self.assertNotIn("Test Person", (output / "summary.json").read_text(encoding="utf-8"))
 
-            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
-                tables = {row[0] for row in store.connection.execute("SHOW TABLES").fetchall()}
-                self.assertEqual(tables, {"audit", "patients", "conditions", "medications", "observations"})
-                patient_columns = {
-                    row[1] for row in store.connection.execute("PRAGMA table_info('patients')").fetchall()
-                }
-                self.assertEqual(patient_columns, {"patient_id", "birth_date", "death_date"})
+    def test_bad_input_rows_are_audited_without_identifiers(self) -> None:
+        expected = {
+            "unknown_patient": 1,
+            "missing_or_invalid_date": 1,
+            "inconsistent_unit": 2,
+            "numeric_value_missing_unit": 1,
+            "duplicate_condition": 1,
+            "unit_conversion_overflow": 1,
+            "death_before_birth_nulled": 1,
+            "condition_stop_before_start": 1,
+            "medication_stop_before_start": 1,
+        }
+        for reason, count in expected.items():
+            with self.subTest(reason=reason):
+                self.assertEqual(self.summary["audit_rows_by_reason"][reason], count)
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            audit_rows = list(csv.DictReader(stream))
+        self.assertEqual(len(audit_rows), sum(self.summary["audit_rows_by_reason"].values()))
+        self.assertEqual({row["reason"] for row in audit_rows}, set(self.summary["audit_rows_by_reason"]))
+        self.assertTrue(all(len(row["record_ref"]) == 64 for row in audit_rows))
+        self.assertNotIn("source_row", audit_rows[0])
+        self.assertNotIn("synthetic-0", (self.output / "audit.csv").read_text(encoding="utf-8"))
+        self.assertNotIn("Test Person", (self.output / "summary.json").read_text(encoding="utf-8"))
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            tables = {row[0] for row in store.connection.execute("SHOW TABLES").fetchall()}
+            self.assertEqual(tables, {"audit", "patients", "conditions", "medications", "observations"})
+            patient_columns = {
+                row[1] for row in store.connection.execute("PRAGMA table_info('patients')").fetchall()
+            }
+            self.assertEqual(patient_columns, {"patient_id", "birth_date", "death_date"})
 
-    def test_small_aggregate_is_suppressed(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            data, output = root / "data", root / "build"
-            data.mkdir()
-            _fixture(data)
-            run_pipeline(data, output)
-
-            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
-                with self.assertRaises(PrivacySuppressed):
-                    store.safe_count("diagnosis", "SMALL-GROUP")
-                for threshold in (float("nan"), float("inf"), float("-inf")):
-                    with self.subTest(threshold=threshold):
-                        with self.assertRaisesRegex(ValueError, "must be finite"):
-                            store.safe_count("lab", "4548-4", threshold)
+    def test_aggregate_below_threshold_is_suppressed(self) -> None:
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            with self.assertRaises(PrivacySuppressed):
+                store.safe_count("diagnosis", "SMALL-GROUP")
+            for threshold in (float("nan"), float("inf"), float("-inf")):
+                with self.subTest(threshold=threshold):
+                    with self.assertRaisesRegex(ValueError, "must be finite"):
+                        store.safe_count("lab", "4548-4", threshold)
 
 
 if __name__ == "__main__":
