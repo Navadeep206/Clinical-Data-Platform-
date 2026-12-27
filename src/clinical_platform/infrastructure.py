@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
 import math
@@ -48,6 +49,7 @@ class DuckDBStore:
         if not read_only:
             self.connection.execute("CREATE TABLE audit (source_file VARCHAR, source_row BIGINT, reason VARCHAR)")
         self.metrics: dict[str, int] = {}
+        self._audit_key = secrets.token_bytes(32)
 
     def __enter__(self) -> "DuckDBStore":
         return self
@@ -102,6 +104,7 @@ class DuckDBStore:
         self._build_conditions()
         self._persist_medications()
         self._build_observations()
+        self.connection.execute("CREATE TEMP TABLE audit_events AS SELECT source_file, source_row, reason FROM audit")
         self.connection.execute("CREATE TEMP TABLE audit_counts AS SELECT reason, count(*) AS row_count FROM audit GROUP BY reason")
         self.connection.execute("DROP TABLE audit")
         self.connection.execute("CREATE TABLE audit AS SELECT reason, row_count FROM audit_counts")
@@ -533,8 +536,14 @@ class DuckDBStore:
         }
 
     def export_audit(self, path: Path) -> None:
-        target = _literal(str(path))
-        self.connection.execute(
-            f"COPY (SELECT reason, row_count FROM audit ORDER BY reason) "
-            f"TO {target} (FORMAT CSV, HEADER TRUE)"
-        )
+        events = self.connection.execute(
+            "SELECT source_file, source_row, reason FROM audit_events "
+            "ORDER BY source_file, source_row, reason"
+        ).fetchall()
+        with path.open("w", newline="", encoding="utf-8") as stream:
+            writer = csv.writer(stream)
+            writer.writerow(("source_file", "record_ref", "reason"))
+            for source_file, source_row, reason in events:
+                token = f"{source_file}\0{source_row}".encode("utf-8")
+                record_ref = hmac.new(self._audit_key, token, hashlib.sha256).hexdigest()
+                writer.writerow((source_file, record_ref, reason))

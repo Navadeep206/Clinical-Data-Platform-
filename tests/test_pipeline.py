@@ -97,6 +97,17 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(summary["audit_rows_by_reason"]["death_before_birth_nulled"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["condition_stop_before_start"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["medication_stop_before_start"], 1)
+            with (output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+                audit_rows = list(csv.DictReader(stream))
+            self.assertEqual(
+                len(audit_rows), sum(summary["audit_rows_by_reason"].values())
+            )
+            self.assertEqual(
+                {row["reason"] for row in audit_rows},
+                set(summary["audit_rows_by_reason"]),
+            )
+            self.assertTrue(all(len(row["record_ref"]) == 64 for row in audit_rows))
+            self.assertNotIn("source_row", audit_rows[0])
             self.assertNotIn("synthetic-0", (output / "audit.csv").read_text(encoding="utf-8"))
             self.assertNotIn("Test Person", (output / "summary.json").read_text(encoding="utf-8"))
 
