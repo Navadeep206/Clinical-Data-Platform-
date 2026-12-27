@@ -6,7 +6,6 @@ import csv
 import hashlib
 import hmac
 import math
-import secrets
 from pathlib import Path
 
 import duckdb
@@ -43,14 +42,16 @@ def _date(alias: str, column: str) -> str:
 
 
 class DuckDBStore:
-    def __init__(self, path: Path, read_only: bool = False):
+    def __init__(self, path: Path, read_only: bool = False, pseudonym_key: bytes | None = None):
         if read_only and not path.is_file():
             raise FileNotFoundError(f"Database not found: {path}")
         self.connection = duckdb.connect(str(path), read_only=read_only)
         if not read_only:
             self.connection.execute("CREATE TABLE audit (source_file VARCHAR, source_row BIGINT, reason VARCHAR)")
         self.metrics: dict[str, int] = {}
-        self._audit_key = secrets.token_bytes(32)
+        if not read_only and (pseudonym_key is None or len(pseudonym_key) < 32):
+            raise ValueError("A pseudonym key of at least 32 bytes is required for ingestion.")
+        self._pseudonym_key = pseudonym_key
 
     def __enter__(self) -> "DuckDBStore":
         return self
@@ -151,11 +152,10 @@ class DuckDBStore:
         rows = self.connection.execute(
             "SELECT source_id, birth_date, death_date FROM patient_base"
         ).fetchall()
-        pseudonym_key = secrets.token_bytes(32)
         patient_records = []
         for source_id, birth, death in rows:
             patient_id = "P" + hmac.new(
-                pseudonym_key, source_id.encode("utf-8"), hashlib.sha256
+                self._pseudonym_key, b"patient:" + source_id.encode("utf-8"), hashlib.sha256
             ).hexdigest()
             patient_records.append(
                 (source_id, patient_id, birth, death, patient_shift_days(patient_id))
@@ -553,5 +553,7 @@ class DuckDBStore:
             writer.writerow(("source_file", "record_ref", "reason"))
             for source_file, source_row, reason in events:
                 token = f"{source_file}\0{source_row}".encode("utf-8")
-                record_ref = hmac.new(self._audit_key, token, hashlib.sha256).hexdigest()
+                record_ref = hmac.new(
+                    self._pseudonym_key, b"audit:" + token, hashlib.sha256
+                ).hexdigest()
                 writer.writerow((source_file, record_ref, reason))

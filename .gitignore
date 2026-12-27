@@ -7,5 +7,6 @@ data/
 build/
 build-demo/
 build-*/
+.clinical-platform.key
 *.duckdb
 *.wal

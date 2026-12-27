@@ -117,6 +117,28 @@ class PipelineTests(unittest.TestCase):
                 "not metformin supplement",
             )
 
+    def test_patient_pseudonyms_and_audit_refs_are_stable_across_rebuilds(self) -> None:
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            first_patient_ids = store.connection.execute(
+                "SELECT patient_id FROM patients ORDER BY patient_id"
+            ).fetchall()
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            first_audit_refs = [row["record_ref"] for row in csv.DictReader(stream)]
+
+        for name in ("clinical.duckdb", "audit.csv", "summary.json"):
+            (self.output / name).unlink()
+        run_pipeline(self.data, self.output)
+
+        with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
+            second_patient_ids = store.connection.execute(
+                "SELECT patient_id FROM patients ORDER BY patient_id"
+            ).fetchall()
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            second_audit_refs = [row["record_ref"] for row in csv.DictReader(stream)]
+
+        self.assertEqual(first_patient_ids, second_patient_ids)
+        self.assertEqual(first_audit_refs, second_audit_refs)
+
     def test_bad_input_rows_are_audited_without_identifiers(self) -> None:
         expected = {
             "unknown_patient": 1,

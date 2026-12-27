@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import secrets
 import tempfile
 import time
 from pathlib import Path
@@ -58,6 +59,26 @@ def _release_output_lock(lock_file: BinaryIO) -> None:
         lock_file.close()
 
 
+def _load_or_create_pseudonym_key(path: Path) -> bytes:
+    """Keep one private HMAC key beside this output set for reproducible IDs."""
+    try:
+        key = path.read_bytes()
+    except FileNotFoundError:
+        key = secrets.token_bytes(32)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            key = path.read_bytes()
+        else:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(key)
+                stream.flush()
+                os.fsync(stream.fileno())
+    if len(key) < 32:
+        raise ValueError(f"Pseudonym key must contain at least 32 bytes: {path}")
+    return key
+
+
 def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
     data_dir = data_dir.expanduser().resolve()
     output_dir = output_dir.expanduser().resolve()
@@ -70,6 +91,7 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
         if existing_paths:
             names = ", ".join(str(path) for path in existing_paths)
             raise FileExistsError(f"Refusing to overwrite existing output files: {names}")
+        pseudonym_key = _load_or_create_pseudonym_key(output_dir / ".clinical-platform.key")
 
         with tempfile.TemporaryDirectory(prefix=".clinical-build-", dir=output_dir) as staging_name:
             staging_dir = Path(staging_name)
@@ -78,7 +100,7 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
             working_summary = staging_dir / "summary.json"
             published: list[Path] = []
             try:
-                store = DuckDBStore(working_database)
+                store = DuckDBStore(working_database, pseudonym_key=pseudonym_key)
                 try:
                     store.build(data_dir)
                     raw_answer, shifted_answer = store.verify_date_shift_invariance()

@@ -23,7 +23,7 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 - Conditions are deduplicated by patient, code, start date, and stop date.
 - Medications are deduplicated by patient, code, start date, stop date, and normalized drug name.
 - Observations are deduplicated by patient, code, date, normalized value, and canonical unit.
-- `audit.csv` contains one entry for each rejected or removed row. It includes the source file and reason plus a per-run keyed opaque record reference; it omits raw row numbers and patient IDs. `summary.json` contains aggregate totals by reason. The reference is not stable across runs and cannot be used to resolve a source row.
+- `audit.csv` contains one entry for each rejected or removed row. It includes the source file and reason plus a keyed opaque record reference; it omits raw row numbers and patient IDs. `summary.json` contains aggregate totals by reason. Patient IDs and audit references remain stable when rerunning with the same private output key. The key file is `.clinical-platform.key` in the output directory; keep it private and do not submit or share it.
 
 ## Value and unit normalization
 
@@ -56,4 +56,4 @@ For `33914-3`, 17,164 observations use `mL/min/{1.73_m2}` and 14,640 use `mL/min
 
 ## Persistence boundary
 
-Source patient IDs are used only in temporary staging and joins. Permanent tables and generated outputs use surrogate patient IDs and shifted dates; direct identifiers and source IDs are not persisted. Preserve source data and generated database/audit outputs outside version control.
+Source patient IDs are used only in temporary staging and joins. Permanent tables and generated outputs use keyed surrogate patient IDs and shifted dates; direct identifiers and source IDs are not persisted. The private `.clinical-platform.key` is generated once per output directory with owner-only permissions so pseudonyms remain stable across rebuilds. Preserve source data, generated database/audit outputs, and the key outside version control.

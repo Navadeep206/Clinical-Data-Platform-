@@ -12,7 +12,7 @@ The brief's date-shifting bonus inspired a gate that compares exact eligible pat
 
 The database stores surrogate patient IDs and shifted dates; names, addresses, source IDs, and raw row numbers are not exported. Every rejected or removed row gets an `audit.csv` reason and per-run opaque reference; `summary.json` reports reason totals. The pipeline handles duplicates, invalid dates, unknown patients, incompatible units, missing values, and impossible intervals. Medication ingredient combinations and observed brand-only labels are normalized without guessing unknown brand mappings.
 
-Pseudonyms are stable across records and tables within a run. A fresh in-memory key prevents linking IDs between runs. Counts below 10 are suppressed. Repeated overlapping queries can still reveal people; query-history controls and a privacy budget were left out because the brief asks only for an explanation of this risk. Broader medication vocabularies would need a terminology source.
+Pseudonyms are stable across records and rebuilds using a private key kept in the output directory; protect that key to prevent cross-run linkage. Counts below 10 are suppressed. Repeated overlapping queries can still reveal people; query-history controls and a privacy budget were left out because the brief asks only for an explanation of this risk. Broader medication vocabularies would need a terminology source.
 
 On the supplied synthetic data, the pipeline returned **66** and verified date-shift invariance. It retained 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The audit recorded 94 duplicate medications, 9,041 duplicate observations, 14,640 incompatible-unit observations, and 70 invalid medication intervals.
 

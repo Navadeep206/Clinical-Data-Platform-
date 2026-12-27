@@ -13,7 +13,7 @@ pip install .
 clinical-platform run --data-dir /path/to/coherent-clinical-data-csv --output-dir build
 ```
 
-The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. Each run uses a unique staging directory and serializes publishers for the same output directory using a persistent hidden lock file. The database and audit are renamed into place first; `summary.json` is published last and marks a complete output set. Source files and generated outputs are ignored by Git.
+The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. Each run uses a unique staging directory and serializes publishers for the same output directory using a persistent hidden lock file. The database and audit are renamed into place first; `summary.json` is published last and marks a complete output set. A private `.clinical-platform.key` is created in the output directory with owner-only permissions and reused for stable pseudonyms and audit references when rebuilding that output set. Keep the key private; it is ignored by Git.
 
 ## Aggregate query interface
 
@@ -35,13 +35,13 @@ python -m unittest discover -s tests -v
 
 - The research cohort uses SNOMED `44054006` at any date, the earliest metformin start date, age 18 or older on that date, and an HbA1c value over 5.7% on a later calendar date.
 - Dates are parsed to calendar dates before a per-run patient-specific shift is applied to every date in all four files. For patients with metformin, the shift is chosen to preserve the age-eligibility result at the 18-year boundary; the pipeline then compares exact cohort membership and stops if anything else changes.
-- Patient IDs are replaced with keyed surrogate IDs that are stable within a run and change across runs. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
-- `audit.csv` contains one entry per rejected or removed row, with its source file, reason, and per-run opaque record reference. It does not expose source IDs or raw row numbers. `summary.json` retains aggregate counts by reason. Optional missing stop/death dates become null.
+- Patient IDs are replaced with keyed surrogate IDs that stay stable across rebuilds using the same private output key. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
+- `audit.csv` contains one entry per rejected or removed row, with its source file, reason, and stable opaque record reference. It does not expose source IDs or raw row numbers. `summary.json` retains aggregate counts by reason. Optional missing stop/death dates become null.
 - HbA1c code `4548-4` is normalized to `%`. For other tests, the most common normalized unit among unique observations is used; blank units inherit it, while incompatible units and numeric rows with no inferable unit are rejected and audited.
 - Equivalent enzyme units `[iU]/L` and `U/L` are unified. The `10834-0` values in `g/dL` are converted to `g/L`. For LOINC `33914-3`, `mL/min` and `mL/min/{1.73_m2}` have different clinical meaning, so the minority unit is audited and excluded rather than guessed into the indexed scale.
 - Drug descriptions are normalized to ingredient names: strengths and dosage forms are removed, ingredient combinations are retained, and brand-only products observed in the supplied dataset use explicit aliases. Unknown brand-only names remain visible rather than being guessed; a production deployment with other medication vocabularies needs a terminology source.
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
-- Patient IDs are HMAC-derived with a fresh in-memory key for each run. The key is discarded when ingestion finishes, so IDs are intentionally not stable across separate runs.
+- Patient IDs and audit references are HMAC-derived with a private output key. The hidden key file must be retained for stable identifiers across rebuilds and protected from anyone who should not be able to correlate records.
 - Observation values that are not finite numbers, including values that overflow during unit conversion, are discarded and counted in the audit; free text is not persisted.
 - The threshold blocks single small-count queries, but repeated overlapping queries can still reveal a person. A production service should track query history and reject differencing or overlapping cohort requests; for broader release, add a privacy budget and noisy aggregates.
 
