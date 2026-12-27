@@ -22,7 +22,7 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 - Conditions are deduplicated by patient, code, start date, and stop date.
 - Medications are deduplicated by patient, code, start date, stop date, and normalized drug name.
 - Observations are deduplicated by patient, code, date, normalized value, and canonical unit.
-- The audit export identifies each rejected or duplicate source row by file, row number, and reason. Source row numbering starts at 1 for the first data row.
+- Audit exports contain aggregate row counts by reason. Source file and row locations remain transient during ingestion and are not persisted, avoiding a direct lookup from an audit entry to a source record.
 
 ## Value and unit normalization
 

@@ -12,7 +12,7 @@ The challenge's requirement to shift patient dates while preserving the research
 
 ## Data handling and limits
 
-Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units are recorded in `audit.csv` by source file and row number. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Metformin aliases are canonicalized and strengths are removed where recognizable. Other brand-to-generic mappings need a terminology source and are not guessed.
+Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units are counted by reason in `audit.csv`; source file and row locations are not persisted. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Metformin aliases are canonicalized and strengths are removed where recognizable. Other brand-to-generic mappings need a terminology source and are not guessed.
 
 Aggregate queries suppress counts below 10. This does not prevent differencing across repeated overlapping queries; a production API should track query history and deny risky combinations or use a privacy budget.
 

@@ -86,6 +86,9 @@ class DuckDBStore:
         self._build_conditions()
         self._build_medications()
         self._build_observations()
+        self.connection.execute("CREATE TEMP TABLE audit_counts AS SELECT reason, count(*) AS row_count FROM audit GROUP BY reason")
+        self.connection.execute("DROP TABLE audit")
+        self.connection.execute("CREATE TABLE audit AS SELECT reason, row_count FROM audit_counts")
 
     def _build_patients(self) -> None:
         id_col = self._column("patients", "Id", "PATIENT")
@@ -408,7 +411,7 @@ class DuckDBStore:
 
     def summary(self, answer: int) -> dict:
         audit = self.connection.execute(
-            "SELECT reason, count(*) FROM audit GROUP BY reason ORDER BY reason"
+            "SELECT reason, row_count FROM audit ORDER BY reason"
         ).fetchall()
         rows = {
             table: self.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
@@ -429,7 +432,7 @@ class DuckDBStore:
     def export_audit(self, path: Path) -> None:
         target = _literal(str(path))
         self.connection.execute(
-            f"COPY (SELECT source_file, source_row, reason FROM audit ORDER BY source_file, source_row, reason) "
+            f"COPY (SELECT reason, row_count FROM audit ORDER BY reason) "
             f"TO {target} (FORMAT CSV, HEADER TRUE)"
         )
 
