@@ -1,0 +1,58 @@
+# Clinical data input contract
+
+This document records the input contract and observed profile for the synthetic Synthea Coherent dataset used with the Dumroo challenge. The counts below describe the supplied dataset snapshot, not limits or guarantees for future data.
+
+## Files and fields
+
+The input directory must contain four headered CSV files. Extra source columns are ignored. Column names are matched case-insensitively; the pipeline accepts the aliases listed here.
+
+| File | Fields used | Meaning and handling |
+| --- | --- | --- |
+| `patients.csv` | `Id` / `PATIENT`, `BIRTHDATE` / `BIRTH_DATE`, `DEATHDATE` / `DEATH_DATE` | Patient key and birth date are required. Death date may be blank. A nonblank invalid date is audited and stored as null. |
+| `conditions.csv` | `PATIENT` / `Id`, `CODE` / `LOINC` / `RxNorm`, `START`, `STOP` / `END` | Patient reference, code, and start date are required. Stop date may be blank. |
+| `medications.csv` | `PATIENT` / `Id`, `CODE` / `LOINC` / `RxNorm`, `DESCRIPTION` (or `VALUE`), `START`, `STOP` / `END` | Patient reference, code, and start date are required. Stop date may be blank. Description drives the normalized drug name. |
+| `observations.csv` | `PATIENT` / `Id`, `CODE` / `LOINC` / `RxNorm`, `DATE`, `VALUE`, `UNITS` / `UNIT` | Patient reference, code, and date are required. Values are retained as text and also safely parsed as numbers when possible. Unit may be blank only when no numeric unit inference is needed or a canonical unit is available. |
+
+CSV fields are loaded as text first. Dates accept date or timestamp text and are reduced to calendar dates; malformed required dates are audited and excluded. Optional date fields that are blank become null. A nonnumeric observation remains available as text, while numeric comparisons use only successfully parsed numeric values.
+
+## Keys and row handling
+
+- Patient source IDs must be present and unique. For duplicate IDs, the first row with a valid birth date is retained and later rows are audited.
+- Each child row must reference a retained patient. Unknown or blank references, missing codes, and invalid required dates are audited and excluded.
+- Conditions are deduplicated by patient, code, start date, and stop date.
+- Medications are deduplicated by patient, code, start date, stop date, and normalized drug name.
+- Observations are deduplicated by patient, code, date, normalized value, and canonical unit.
+- The audit export identifies each rejected or duplicate source row by file, row number, and reason. Source row numbering starts at 1 for the first data row.
+
+## Value and unit normalization
+
+- Observation units are trimmed and matched without regard to case for known aliases. `percent` and `percentage` become `%`; `mg/dl`, `mmol/l`, and `mmol/mol` are normalized to their standard display; `[iU]/L` becomes `U/L`.
+- HbA1c LOINC `4548-4` is defined in `%`.
+- For other codes, the most frequent nonblank normalized unit is canonical. Rows with a different unit are audited, except `10834-0` values in `g/dL`, which are converted to `g/L` by multiplying by 10.
+- A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Text observations without a unit can remain text-only.
+- LOINC `33914-3` has two clinically different source units, `mL/min/{1.73_m2}` and `mL/min`. The majority unit is selected as canonical; rows in the other scale are audited and excluded rather than converted.
+- Medication descriptions containing metformin or the listed brand names are normalized to `metformin`. Recognizable trailing strengths are removed for other descriptions; no general brand-to-generic mapping is assumed.
+
+## Observed profile
+
+| File | Source rows | Blank fields observed |
+| --- | ---: | --- |
+| `patients.csv` | 3,539 | `DEATHDATE`: 2,000 |
+| `conditions.csv` | 35,874 | `STOP`: 22,007 |
+| `medications.csv` | 371,210 | `STOP`: 11,819 |
+| `observations.csv` | 1,480,409 | `UNITS`: 51,831; `VALUE`: 0 |
+
+Across the four source files, patient IDs, child patient references, codes, and required dates were nonblank in this profile. Medication descriptions were nonblank. The blank death and stop dates are expected open-ended values, not rejected rows. No observation units were imputed in this dataset.
+
+| Accepted table | Rows | Profile notes |
+| --- | ---: | --- |
+| Patients | 3,539 | All source patients retained. |
+| Conditions | 35,874 | No duplicate condition rows removed. |
+| Medications | 371,116 | 94 duplicate rows removed; 28,062 normalized metformin rows. |
+| Observations | 1,464,188 | 1,581 duplicates and 14,640 incompatible-unit rows removed. |
+
+For `33914-3`, 17,164 observations use `mL/min/{1.73_m2}` and 14,640 use `mL/min`; the latter are excluded under the canonical-unit rule. For HbA1c `4548-4`, all 31,234 source rows use `%`.
+
+## Persistence boundary
+
+Source patient IDs are used only in temporary staging and joins. Permanent tables and generated outputs use surrogate patient IDs and shifted dates; direct identifiers and source IDs are not persisted. Preserve source data and generated database/audit outputs outside version control.
