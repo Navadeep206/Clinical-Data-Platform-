@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import errno
 import hashlib
 import hmac
@@ -105,20 +104,31 @@ def locate_audit_record(output_dir: Path, data_dir: Path, record_ref: str) -> tu
         raise ValueError(f"Pseudonym key must contain at least 32 bytes: {key_path}")
     if len(record_ref) != 64:
         raise ValueError("Audit reference must be a 64-character SHA-256 HMAC.")
-
     connection = duckdb.connect(":memory:")
     try:
-        for table in FILES:
-            source_file = f"{table}.csv"
-            path = data_dir / source_file
-            if not path.is_file():
-                raise FileNotFoundError(f"Missing required input: {path}")
-            rows = connection.execute(
-                "SELECT ordinality FROM read_csv_auto(?, header=true, all_varchar=true) "
-                "WITH ORDINALITY",
-                [str(path)],
-            )
-            for (source_row,) in rows.fetchall():
+        audit_path = output_dir / "audit.csv"
+        if not audit_path.is_file():
+            raise FileNotFoundError(f"Audit export not found: {audit_path}")
+        audit_match = connection.execute(
+            "SELECT source_file FROM read_csv_auto(?, header=true, all_varchar=true) "
+            "WHERE record_ref = ? LIMIT 1",
+            [str(audit_path), record_ref],
+        ).fetchone()
+        if audit_match is None:
+            raise ValueError("Audit reference was not found in the supplied audit export.")
+        source_file = audit_match[0]
+        if source_file not in {f"{table}.csv" for table in FILES}:
+            raise ValueError("Audit export contains an unsupported source file.")
+        path = data_dir / source_file
+        if not path.is_file():
+            raise FileNotFoundError(f"Missing required input: {path}")
+        rows = connection.execute(
+            "SELECT ordinality FROM read_csv_auto(?, header=true, all_varchar=true) "
+            "WITH ORDINALITY",
+            [str(path)],
+        )
+        while batch := rows.fetchmany(8192):
+            for (source_row,) in batch:
                 token = f"{source_file}\0{source_row}".encode("utf-8")
                 candidate = hmac.new(key, b"audit:" + token, hashlib.sha256).hexdigest()
                 if hmac.compare_digest(candidate, record_ref):

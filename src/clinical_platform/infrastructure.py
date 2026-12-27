@@ -170,7 +170,7 @@ class DuckDBStore:
         """)
         self._audit("patients.csv", "duplicate_rank > 1", "duplicate_patient_id", "patient_ranked")
         self.connection.execute("""
-            CREATE TEMP TABLE patient_base AS
+            CREATE TABLE patient_base AS
             SELECT source_id, birth_date,
                    CASE WHEN death_date >= birth_date THEN death_date END AS death_date
             FROM patient_ranked WHERE duplicate_rank = 1
@@ -181,25 +181,29 @@ class DuckDBStore:
                 death_date DATE, shift_days INTEGER
             )
         """)
-        rows = self.connection.execute(
-            "SELECT source_id, birth_date, death_date FROM patient_base"
-        ).fetchall()
-        patient_records = []
-        for source_id, birth, death in rows:
-            patient_id = "P" + hmac.new(
-                self._pseudonym_key, b"patient:" + source_id.encode("utf-8"), hashlib.sha256
-            ).hexdigest()
-            patient_records.append(
-                (source_id, patient_id, birth, death, patient_shift_days(patient_id))
-            )
-        self.connection.executemany(
-            "INSERT INTO patient_map VALUES (?, ?, ?, ?, ?)",
-            patient_records,
+        rows = self.connection.cursor()
+        rows.execute(
+            "SELECT source_id, birth_date, death_date FROM patient_base ORDER BY source_id"
         )
+        while batch := rows.fetchmany(8192):
+            patient_records = []
+            for source_id, birth, death in batch:
+                patient_id = "P" + hmac.new(
+                    self._pseudonym_key, b"patient:" + source_id.encode("utf-8"), hashlib.sha256
+                ).hexdigest()
+                patient_records.append(
+                    (source_id, patient_id, birth, death, patient_shift_days(patient_id))
+                )
+            self.connection.executemany(
+                "INSERT INTO patient_map VALUES (?, ?, ?, ?, ?)",
+                patient_records,
+            )
+        rows.close()
+        self.connection.execute("DROP TABLE patient_base")
 
     def _preserve_age_eligibility_under_shift(self) -> None:
         self.connection.execute("""
-            CREATE TEMP TABLE safe_patient_shifts AS
+            CREATE TEMP TABLE age_eligibility_mismatches AS
             WITH first_metformin AS (
                 SELECT patient_id, min(start_date) AS first_date
                 FROM valid_medications
@@ -209,6 +213,25 @@ class DuckDBStore:
                 SELECT p.patient_id, p.birth_date, f.first_date,
                        f.first_date >= p.birth_date + INTERVAL '18 years' AS age_eligible
                 FROM patient_map p JOIN first_metformin f USING (patient_id)
+            )
+            SELECT a.patient_id
+            FROM patient_age a JOIN patient_map p USING (patient_id)
+            WHERE a.age_eligible <> (
+                a.first_date + p.shift_days >= a.birth_date + p.shift_days + INTERVAL '18 years'
+            )
+        """)
+        self.connection.execute("""
+            CREATE TEMP TABLE fallback_patient_shifts AS
+            WITH first_metformin AS (
+                SELECT patient_id, min(start_date) AS first_date
+                FROM valid_medications
+                WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
+                GROUP BY patient_id
+            ), patient_age AS (
+                SELECT p.patient_id, p.birth_date, f.first_date,
+                       f.first_date >= p.birth_date + INTERVAL '18 years' AS age_eligible
+                FROM patient_map p JOIN first_metformin f USING (patient_id)
+                JOIN age_eligibility_mismatches m USING (patient_id)
             ), candidates AS (
                 SELECT CAST(range AS INTEGER) AS shift_days
                 FROM range(-365, 366) WHERE range <> 0
@@ -227,18 +250,15 @@ class DuckDBStore:
             SELECT patient_id, shift_days FROM ranked WHERE preference = 1
         """)
         missing = self.connection.execute("""
-            SELECT count(*) FROM (
-                SELECT patient_id FROM valid_medications
-                WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
-                GROUP BY patient_id
-            ) m LEFT JOIN safe_patient_shifts s USING (patient_id)
+            SELECT count(*) FROM age_eligibility_mismatches m
+            LEFT JOIN fallback_patient_shifts s USING (patient_id)
             WHERE s.patient_id IS NULL
         """).fetchone()[0]
         if missing:
             raise RuntimeError("Could not find a date shift that preserves age eligibility.")
         self.connection.execute("""
             UPDATE patient_map AS p SET shift_days = s.shift_days
-            FROM safe_patient_shifts AS s WHERE p.patient_id = s.patient_id
+            FROM fallback_patient_shifts AS s WHERE p.patient_id = s.patient_id
         """)
 
     def _child_stage(self, table: str, date_column: str, with_stop: bool = False) -> None:
@@ -313,6 +333,7 @@ class DuckDBStore:
             SELECT v.patient_id, v.code, v.start_date + p.shift_days AS start_date,
                    v.stop_date + p.shift_days AS stop_date
             FROM valid_conditions v JOIN patient_map p USING (patient_id)
+            ORDER BY v.code, v.patient_id
         """)
 
     def _persist_medications(self) -> None:
@@ -322,6 +343,7 @@ class DuckDBStore:
                    v.start_date + p.shift_days AS start_date,
                    v.stop_date + p.shift_days AS stop_date
             FROM valid_medications v JOIN patient_map p USING (patient_id)
+            ORDER BY v.drug_name, v.patient_id
         """)
 
     def _build_medications(self) -> None:
@@ -368,26 +390,34 @@ class DuckDBStore:
 
     def _build_observations(self) -> None:
         self._child_stage("observations", "DATE")
-        self._audit_child_basics("observations", "observations.csv")
+        self.connection.execute("""
+            INSERT INTO audit
+            SELECT 'observations.csv', source_row,
+                   CASE
+                     WHEN source_id IS NULL THEN 'missing_patient_reference'
+                     WHEN source_id NOT IN (SELECT source_id FROM patient_map) THEN 'unknown_patient'
+                     WHEN code IS NULL THEN 'missing_code'
+                     ELSE 'missing_or_invalid_date'
+                   END
+            FROM observations_stage
+            WHERE source_id IS NULL
+               OR source_id NOT IN (SELECT source_id FROM patient_map)
+               OR code IS NULL OR start_date IS NULL
+        """)
         conversion_code, source_unit, target_unit, factor = UNIT_CONVERSION
-        self._audit(
-            "observations.csv",
-            "source_value IS NULL",
-            "missing_observation_value",
-            "observations_stage",
-        )
-        self._audit(
-            "observations.csv",
-            "source_value IS NOT NULL AND TRY_CAST(source_value AS DOUBLE) IS NULL",
-            "non_numeric_value_redacted",
-            "observations_stage",
-        )
-        self._audit(
-            "observations.csv",
-            "source_value IS NOT NULL AND TRY_CAST(source_value AS DOUBLE) IS NOT NULL AND NOT isfinite(TRY_CAST(source_value AS DOUBLE))",
-            "non_finite_numeric_value",
-            "observations_stage",
-        )
+        self.connection.execute("""
+            INSERT INTO audit
+            SELECT 'observations.csv', source_row,
+                   CASE
+                     WHEN source_value IS NULL THEN 'missing_observation_value'
+                     WHEN TRY_CAST(source_value AS DOUBLE) IS NULL THEN 'non_numeric_value_redacted'
+                     ELSE 'non_finite_numeric_value'
+                   END
+            FROM observations_stage
+            WHERE source_value IS NULL
+               OR TRY_CAST(source_value AS DOUBLE) IS NULL
+               OR NOT isfinite(TRY_CAST(source_value AS DOUBLE))
+        """)
         raw_units = self.connection.execute(
             "SELECT DISTINCT unit FROM observations_stage WHERE unit IS NOT NULL"
         ).fetchall()
@@ -397,7 +427,7 @@ class DuckDBStore:
             [(unit, normalize_unit(unit)) for (unit,) in raw_units],
         )
         self.connection.execute("""
-            CREATE TEMP VIEW observations_normalized AS
+            CREATE TEMP TABLE observations_normalized AS
             SELECT s.source_row, s.source_id, s.code, s.start_date, s.value_text,
                    s.numeric_value, s.unit AS source_unit, a.normalized_unit AS unit
             FROM observations_stage s LEFT JOIN unit_alias a ON s.unit = a.source_unit
@@ -509,6 +539,7 @@ class DuckDBStore:
             SELECT v.patient_id, v.code, v.value_text, v.numeric_value, v.unit,
                    v.start_date + p.shift_days AS observation_date
             FROM valid_observations v JOIN patient_map p USING (patient_id)
+            ORDER BY v.code, v.patient_id
         """)
         self.metrics["observation_rows_with_imputed_unit"] = self.connection.execute("""
             SELECT count(*) FROM observation_ranked

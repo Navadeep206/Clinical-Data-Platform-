@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import heapq
 import hmac
 import math
+import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -18,49 +21,59 @@ class DuckDBQueryService:
         self.metrics = metrics
         self._audit_key = audit_key
 
-    def _research_patient_ids(self, shifted: bool) -> set[str]:
-        if shifted:
-            patients, conditions, medications, observations = (
-                "patients", "conditions", "medications", "observations"
-            )
-            obs_date = "o.observation_date"
-        else:
-            patients, conditions, medications, observations = (
-                "patient_map", "valid_conditions", "valid_medications", "valid_observations"
-            )
-            obs_date = "o.start_date"
-        rows = self.connection.execute(f"""
-            WITH first_metformin AS (
+    def verify_date_shift_invariance(self) -> tuple[int, int]:
+        result = self.connection.execute("""
+            WITH raw_first_metformin AS (
                 SELECT patient_id, min(start_date) AS first_date
-                FROM {medications}
+                FROM valid_medications
                 WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
                 GROUP BY patient_id
-            ), eligible AS (
-                SELECT f.patient_id, f.first_date
-                FROM first_metformin f JOIN {patients} p USING (patient_id)
+            ), raw_cohort AS (
+                SELECT f.patient_id
+                FROM raw_first_metformin f JOIN patient_map p USING (patient_id)
                 WHERE f.first_date >= p.birth_date + INTERVAL '18 years'
                   AND EXISTS (
-                    SELECT 1 FROM {conditions} c
+                    SELECT 1 FROM valid_conditions c
                     WHERE c.patient_id = f.patient_id AND c.code = '44054006'
                   )
+                  AND EXISTS (
+                    SELECT 1 FROM valid_observations o
+                    WHERE o.patient_id = f.patient_id AND o.code = '4548-4'
+                      AND o.start_date > f.first_date
+                      AND o.numeric_value > 5.7 AND o.unit = '%'
+                  )
+            ), shifted_first_metformin AS (
+                SELECT patient_id, min(start_date) AS first_date
+                FROM medications
+                WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), 'metformin')
+                GROUP BY patient_id
+            ), shifted_cohort AS (
+                SELECT f.patient_id
+                FROM shifted_first_metformin f JOIN patients p USING (patient_id)
+                WHERE f.first_date >= p.birth_date + INTERVAL '18 years'
+                  AND EXISTS (
+                    SELECT 1 FROM conditions c
+                    WHERE c.patient_id = f.patient_id AND c.code = '44054006'
+                  )
+                  AND EXISTS (
+                    SELECT 1 FROM observations o
+                    WHERE o.patient_id = f.patient_id AND o.code = '4548-4'
+                      AND o.observation_date > f.first_date
+                      AND o.numeric_value > 5.7 AND o.unit = '%'
+                  )
+            ), differences AS (
+                SELECT r.patient_id AS raw_id, s.patient_id AS shifted_id
+                FROM raw_cohort r FULL OUTER JOIN shifted_cohort s USING (patient_id)
+                WHERE r.patient_id IS NULL OR s.patient_id IS NULL
             )
-            SELECT DISTINCT e.patient_id
-            FROM eligible e
-            WHERE EXISTS (
-                SELECT 1 FROM {observations} o
-                WHERE o.patient_id = e.patient_id AND o.code = '4548-4'
-                  AND {obs_date} > e.first_date
-                  AND o.numeric_value > 5.7 AND o.unit = '%'
-            )
-        """).fetchall()
-        return {row[0] for row in rows}
-
-    def verify_date_shift_invariance(self) -> tuple[int, int]:
-        raw_patients = self._research_patient_ids(False)
-        shifted_patients = self._research_patient_ids(True)
-        if raw_patients != shifted_patients:
+            SELECT (SELECT count(*) FROM raw_cohort),
+                   (SELECT count(*) FROM shifted_cohort),
+                   EXISTS (SELECT 1 FROM differences)
+        """).fetchone()
+        raw_count, shifted_count, has_differences = result
+        if has_differences:
             raise RuntimeError("Date shifting changed cohort membership.")
-        return len(raw_patients), len(shifted_patients)
+        return raw_count, shifted_count
 
     def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
         value = value.strip()
@@ -117,16 +130,33 @@ class DuckDBQueryService:
             raise RuntimeError("Audit export requires the private pseudonym key.")
         events = self.connection.execute(
             "SELECT source_file, source_row, reason FROM audit_events"
-        ).fetchall()
-        export_rows = []
-        for source_file, source_row, reason in events:
-            token = f"{source_file}\0{source_row}".encode("utf-8")
-            record_ref = hmac.new(
-                self._audit_key, b"audit:" + token, hashlib.sha256
-            ).hexdigest()
-            export_rows.append((source_file, record_ref, reason))
-        export_rows.sort()
-        with path.open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(("source_file", "record_ref", "reason"))
-            writer.writerows(export_rows)
+        )
+        with tempfile.TemporaryDirectory(prefix=".audit-sort-", dir=path.parent) as temp_dir:
+            run_paths = []
+            run_number = 0
+            while batch := events.fetchmany(8192):
+                export_rows = []
+                for source_file, source_row, reason in batch:
+                    token = f"{source_file}\0{source_row}".encode("utf-8")
+                    record_ref = hmac.new(
+                        self._audit_key, b"audit:" + token, hashlib.sha256
+                    ).hexdigest()
+                    export_rows.append((source_file, record_ref, reason))
+                export_rows.sort()
+                run_path = Path(temp_dir) / f"run-{run_number:05d}.csv"
+                with run_path.open("w", newline="", encoding="utf-8") as stream:
+                    csv.writer(stream).writerows(export_rows)
+                run_paths.append(run_path)
+                run_number += 1
+
+            with path.open("w", newline="", encoding="utf-8") as output_stream:
+                writer = csv.writer(output_stream)
+                writer.writerow(("source_file", "record_ref", "reason"))
+                with ExitStack() as stack:
+                    iterators = []
+                    for run_path in run_paths:
+                        stream = stack.enter_context(
+                            run_path.open(newline="", encoding="utf-8")
+                        )
+                        iterators.append(csv.reader(stream))
+                    writer.writerows(heapq.merge(*iterators))

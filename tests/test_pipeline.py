@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import duckdb
+
 from clinical_platform.application import (
     _load_or_create_pseudonym_key,
     locate_audit_record,
@@ -14,6 +16,7 @@ from clinical_platform.application import (
 )
 from clinical_platform.domain import PrivacySuppressed, normalize_drug_name
 from clinical_platform.infrastructure import DuckDBStore
+from clinical_platform.queries import DuckDBQueryService
 
 
 def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> None:
@@ -303,6 +306,27 @@ class PipelineTests(unittest.TestCase):
                 row[1] for row in store.connection.execute("PRAGMA table_info('patients')").fetchall()
             }
             self.assertEqual(patient_columns, {"patient_id", "birth_date", "death_date"})
+
+    def test_audit_export_merges_sorted_chunks(self) -> None:
+        connection = duckdb.connect(":memory:")
+        self.addCleanup(connection.close)
+        connection.execute(
+            "CREATE TEMP TABLE audit_events "
+            "(source_file VARCHAR, source_row BIGINT, reason VARCHAR)"
+        )
+        connection.executemany(
+            "INSERT INTO audit_events VALUES (?, ?, ?)",
+            [("observations.csv", row, "fixture") for row in range(8205, 0, -1)],
+        )
+        output = self.output / "chunked-audit.csv"
+        DuckDBQueryService(connection, {}, b"k" * 32).export_audit(output)
+        with output.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(len(rows), 8205)
+        self.assertEqual(
+            [(row["source_file"], row["record_ref"], row["reason"]) for row in rows],
+            sorted((row["source_file"], row["record_ref"], row["reason"]) for row in rows),
+        )
 
     def test_unknown_patient_reference_is_rejected_and_audited(self) -> None:
         self.assertEqual(self.summary["audit_rows_by_reason"]["unknown_patient"], 2)
