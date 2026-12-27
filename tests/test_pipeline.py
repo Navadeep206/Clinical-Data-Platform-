@@ -34,6 +34,7 @@ def _fixture(folder: Path) -> None:
     medications.append(["not-a-date", "", "synthetic-0", "rx-1", "Metformin 500 mg Tablet"])
     observations.append(["2020-02-01", "synthetic-0", "4548-4", "HbA1c", "8.0", "mg/dL"])
     observations.append(["2020-02-01", "synthetic-0", "unitless-test", "Test", "2.0", ""])
+    observations.append(["2020-02-02", "synthetic-0", "10834-0", "Extreme", "1e308", "g/dL"])
     for index in range(9):
         conditions.append(["2021-01-01", "", f"synthetic-{index}", "SMALL-GROUP", "Small cohort"])
 
@@ -62,6 +63,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["numeric_value_missing_unit"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["duplicate_condition"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["unit_conversion_overflow"], 1)
             self.assertNotIn("synthetic-0", (output / "audit.csv").read_text(encoding="utf-8"))
             self.assertNotIn("Test Person", (output / "summary.json").read_text(encoding="utf-8"))
 

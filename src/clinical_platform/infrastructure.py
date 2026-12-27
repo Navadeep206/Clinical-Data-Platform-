@@ -302,6 +302,13 @@ class DuckDBStore:
             FROM observations_stage s LEFT JOIN unit_alias a ON s.unit = a.source_unit
         """)
         self.connection.execute(f"""
+            INSERT INTO audit
+            SELECT 'observations.csv', source_row, 'unit_conversion_overflow'
+            FROM observations_normalized
+            WHERE code = {_literal(conversion_code)} AND unit = {_literal(source_unit)}
+              AND numeric_value IS NOT NULL AND NOT isfinite(numeric_value * {factor})
+        """)
+        self.connection.execute(f"""
             CREATE TEMP TABLE observation_units AS
             WITH ranked_units AS (
                 SELECT code, unit, count(*) AS frequency,
@@ -341,14 +348,14 @@ class DuckDBStore:
         self.connection.execute(f"""
             CREATE TEMP TABLE observation_ranked AS
             SELECT p.patient_id, s.code, s.start_date,
-                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL
+                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})
                         THEN CAST(s.numeric_value * {factor} AS VARCHAR) ELSE s.value_text END AS value_text,
-                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL
+                   CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})
                         THEN s.numeric_value * {factor} ELSE s.numeric_value END AS numeric_value,
                    coalesce(u.unit, s.unit) AS unit, s.source_row,
                    row_number() OVER (
                      PARTITION BY p.patient_id, s.code, s.start_date,
-                                  CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL
+                                  CASE WHEN s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)} AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})
                                        THEN CAST(s.numeric_value * {factor} AS VARCHAR) ELSE s.value_text END,
                                   coalesce(u.unit, s.unit) ORDER BY s.source_row
                    ) AS duplicate_rank
@@ -357,7 +364,8 @@ class DuckDBStore:
             LEFT JOIN observation_units u USING (code)
             WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
               AND (s.unit = u.unit OR (s.unit IS NULL AND (u.unit IS NOT NULL OR s.numeric_value IS NULL))
-                   OR (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)}))
+                   OR (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)}
+                       AND s.numeric_value IS NOT NULL AND isfinite(s.numeric_value * {factor})))
         """)
         self._audit("observations.csv", "duplicate_rank > 1", "duplicate_observation", "observation_ranked")
         self.connection.execute("""
