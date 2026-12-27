@@ -116,6 +116,7 @@ class DuckDBStore:
         self._audit("patients.csv", "source_id IS NULL", "missing_patient_id", "patient_stage")
         self._audit("patients.csv", "source_id IS NOT NULL AND birth_date IS NULL", "missing_or_invalid_birth_date", "patient_stage")
         self._audit("patients.csv", "death_source IS NOT NULL AND death_date IS NULL", "invalid_death_date_nulled", "patient_stage")
+        self._audit("patients.csv", "birth_date IS NOT NULL AND death_date < birth_date", "death_before_birth_nulled", "patient_stage")
         self.connection.execute("""
             CREATE TEMP TABLE patient_ranked AS
             SELECT *, row_number() OVER (PARTITION BY source_id ORDER BY source_row) AS duplicate_rank
@@ -125,7 +126,8 @@ class DuckDBStore:
         self._audit("patients.csv", "duplicate_rank > 1", "duplicate_patient_id", "patient_ranked")
         self.connection.execute("""
             CREATE TEMP TABLE patient_base AS
-            SELECT source_id, birth_date, death_date
+            SELECT source_id, birth_date,
+                   CASE WHEN death_date >= birth_date THEN death_date END AS death_date
             FROM patient_ranked WHERE duplicate_rank = 1
         """)
         self.connection.execute("""
@@ -207,6 +209,7 @@ class DuckDBStore:
             "SELECT count(*) FROM conditions_stage WHERE stop_source IS NULL"
         ).fetchone()[0]
         self._audit("conditions.csv", "stop_source IS NOT NULL AND stop_date IS NULL", "invalid_stop_date_nulled", "conditions_stage")
+        self._audit("conditions.csv", "start_date IS NOT NULL AND stop_date < start_date", "condition_stop_before_start", "conditions_stage")
         self._audit_child_basics("conditions", "conditions.csv")
         self.connection.execute("""
             CREATE TEMP TABLE condition_ranked AS
@@ -216,6 +219,7 @@ class DuckDBStore:
                    ) AS duplicate_rank
             FROM conditions_stage s JOIN patient_map p USING (source_id)
             WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+              AND (s.stop_date IS NULL OR s.stop_date >= s.start_date)
         """)
         self._audit("conditions.csv", "duplicate_rank > 1", "duplicate_condition", "condition_ranked")
         self.connection.execute("""
@@ -235,6 +239,7 @@ class DuckDBStore:
             "SELECT count(*) FROM medications_stage WHERE stop_source IS NULL"
         ).fetchone()[0]
         self._audit("medications.csv", "stop_source IS NOT NULL AND stop_date IS NULL", "invalid_stop_date_nulled", "medications_stage")
+        self._audit("medications.csv", "start_date IS NOT NULL AND stop_date < start_date", "medication_stop_before_start", "medications_stage")
         self._audit_child_basics("medications", "medications.csv")
         self.connection.execute("""
             CREATE TEMP TABLE medication_clean AS
@@ -248,6 +253,7 @@ class DuckDBStore:
                    s.source_row
             FROM medications_stage s JOIN patient_map p USING (source_id)
             WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
+              AND (s.stop_date IS NULL OR s.stop_date >= s.start_date)
         """)
         self.connection.execute("""
             CREATE TEMP TABLE medication_ranked AS

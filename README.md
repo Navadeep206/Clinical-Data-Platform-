@@ -37,12 +37,12 @@ python -m unittest discover -s tests -v
 - Dates are parsed to calendar dates before a deterministic per-patient shift is applied to every date in all four files. The pipeline compares exact cohort membership before and after shifting and stops if it changes.
 - Patient IDs are replaced with keyed surrogate IDs that are stable within a run and change across runs. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
 - Duplicate rows and invalid references, required dates, codes, and incompatible units are counted by reason in `audit.csv`. Source file and row locations are not persisted. Optional missing stop/death dates become null.
-- HbA1c code `4548-4` is normalized to `%`. For other tests, the most common normalized unit is used; blank units inherit it, while incompatible units and numeric rows with no inferable unit are rejected and audited.
+- HbA1c code `4548-4` is normalized to `%`. For other tests, the most common normalized unit among unique observations is used; blank units inherit it, while incompatible units and numeric rows with no inferable unit are rejected and audited.
 - Equivalent enzyme units `[iU]/L` and `U/L` are unified. The `10834-0` values in `g/dL` are converted to `g/L`. For LOINC `33914-3`, `mL/min` and `mL/min/{1.73_m2}` have different clinical meaning, so the minority unit is audited and excluded rather than guessed into the indexed scale.
 - Drug descriptions are lowercased, common metformin brands are mapped to `metformin`, and trailing strengths are removed where recognizable. Other brand-to-generic mappings are not inferred without a drug terminology file.
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
 - Patient IDs are HMAC-derived with a fresh in-memory key for each run. The key is discarded when ingestion finishes, so IDs are intentionally not stable across separate runs.
-- Observation values that are not finite numbers are discarded and counted in the audit; free text is not persisted.
+- Observation values that are not finite numbers, including values that overflow during unit conversion, are discarded and counted in the audit; free text is not persisted.
 - The threshold blocks single small-count queries, but repeated overlapping queries can still reveal a person. A production service should track query history and reject differencing or overlapping cohort requests; for broader release, add a privacy budget and noisy aggregates.
 
 ## Architecture

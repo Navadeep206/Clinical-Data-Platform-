@@ -24,14 +24,17 @@ def _fixture(folder: Path) -> None:
     for index in range(11):
         patient_id = f"synthetic-{index}"
         birth_date = "2005-01-01" if index == 10 else "1990-01-01"
-        patients.append([patient_id, birth_date, "", f"Test Person {index}", "Sample Street"])
+        death_date = "1980-01-01" if index == 0 else ""
+        patients.append([patient_id, birth_date, death_date, f"Test Person {index}", "Sample Street"])
         conditions.append(["2020-01-01", "", patient_id, "44054006", "Diabetes"])
         medications.append(["2020-01-10T22:00:00-08:00", "", patient_id, "rx-1", "Metformin Hydrochloride 500 mg Oral Tablet"])
         observations.append(["2020-01-20T01:00:00Z", patient_id, "4548-4", "HbA1c", "6.1", "%"])
 
     conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
     conditions.append(["2020-01-01", "", "synthetic-0", "44054006", "Diabetes"])
+    conditions.append(["2020-02-01", "2020-01-31", "synthetic-0", "bad-condition-interval", "Bad interval"])
     medications.append(["not-a-date", "", "synthetic-0", "rx-1", "Metformin 500 mg Tablet"])
+    medications.append(["2020-02-01", "2020-01-31", "synthetic-0", "bad-medication-interval", "Other drug"])
     medications.append(["2020-01-11", "", "synthetic-0", "rx-decoy", "Not metformin supplement"])
     observations.append(["2020-02-01", "synthetic-0", "4548-4", "HbA1c", "8.0", "mg/dL"])
     observations.append(["2020-02-01", "synthetic-0", "unitless-test", "Test", "2.0", ""])
@@ -82,6 +85,9 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(summary["audit_rows_by_reason"]["numeric_value_missing_unit"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["duplicate_condition"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["unit_conversion_overflow"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["death_before_birth_nulled"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["condition_stop_before_start"], 1)
+            self.assertEqual(summary["audit_rows_by_reason"]["medication_stop_before_start"], 1)
             self.assertNotIn("synthetic-0", (output / "audit.csv").read_text(encoding="utf-8"))
             self.assertNotIn("Test Person", (output / "summary.json").read_text(encoding="utf-8"))
 

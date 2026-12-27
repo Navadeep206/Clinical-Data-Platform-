@@ -18,6 +18,7 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 ## Keys and row handling
 
 - Patient source IDs must be present and unique. For duplicate IDs, the first row with a valid birth date is retained and later rows are audited.
+- A death date before birth is nulled and audited. Condition and medication rows with a stop date before their start date are audited and excluded.
 - Each child row must reference a retained patient. Unknown or blank references, missing codes, and invalid required dates are audited and excluded.
 - Conditions are deduplicated by patient, code, start date, and stop date.
 - Medications are deduplicated by patient, code, start date, stop date, and normalized drug name.
@@ -28,10 +29,10 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 
 - Observation units are trimmed and matched without regard to case for known aliases. `percent` and `percentage` become `%`; `mg/dl`, `mmol/l`, and `mmol/mol` are normalized to their standard display; `[iU]/L` becomes `U/L`.
 - HbA1c LOINC `4548-4` is defined in `%`.
-- For other codes, the most frequent nonblank normalized unit is canonical. Rows with a different unit are audited, except `10834-0` values in `g/dL`, which are converted to `g/L` by multiplying by 10.
-- A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Text observations without a unit can remain text-only.
+- For other codes, the most frequent nonblank normalized unit across unique observations is canonical. Rows with a different unit are audited, except `10834-0` values in `g/dL`, which are converted to `g/L` by multiplying by 10. Non-finite conversion results are audited and excluded.
+- A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Free-text observation values are discarded.
 - LOINC `33914-3` has two clinically different source units, `mL/min/{1.73_m2}` and `mL/min`. The majority unit is selected as canonical; rows in the other scale are audited and excluded rather than converted.
-- Medication descriptions containing metformin or the listed brand names are normalized to `metformin`. Recognizable trailing strengths are removed for other descriptions; no general brand-to-generic mapping is assumed.
+- Medication descriptions beginning with metformin or a listed brand name are normalized to `metformin`. Recognizable trailing strengths are removed for other descriptions; no general brand-to-generic mapping is assumed.
 
 ## Observed profile
 
