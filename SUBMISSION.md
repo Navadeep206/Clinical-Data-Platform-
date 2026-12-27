@@ -6,6 +6,10 @@ The CLI delegates to one application pipeline. Domain rules stay separate from t
 
 The query follows the brief: SNOMED `44054006` at any date, earliest metformin start, age at least 18 on that date, and LOINC `4548-4` greater than 5.7% on a later calendar date. A stable, per-patient date offset is applied across every retained date. The pipeline compares the answer before and after shifting and fails if it changes.
 
+## One feature of our own: date-shift invariance gate
+
+The challenge's requirement to shift patient dates while preserving the research result inspired an automated invariance gate. The pipeline runs the cohort query against the validated unshifted staging data and again against the shifted, pseudonymized tables. It stops before publishing outputs if the counts differ. This turns the date-shifting requirement into a repeatable safety check instead of relying on a manual comparison.
+
 ## Data handling and limits
 
 Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units are recorded in `audit.csv` by source file and row number. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Metformin aliases are canonicalized and strengths are removed where recognizable. Other brand-to-generic mappings need a terminology source and are not guessed.
