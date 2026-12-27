@@ -13,7 +13,7 @@ pip install .
 clinical-platform run --data-dir /path/to/coherent-clinical-data-csv --output-dir build
 ```
 
-The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. Each run uses a unique staging directory and serializes publishers for the same output directory. The database and audit are renamed into place first; `summary.json` is published last and marks a complete output set. Source files and generated outputs are ignored by Git.
+The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. Each run uses a unique staging directory and serializes publishers for the same output directory using a persistent hidden lock file. The database and audit are renamed into place first; `summary.json` is published last and marks a complete output set. Source files and generated outputs are ignored by Git.
 
 ## Aggregate query interface
 

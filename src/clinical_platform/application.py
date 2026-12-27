@@ -2,13 +2,60 @@
 
 from __future__ import annotations
 
-import fcntl
+import errno
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
+from typing import BinaryIO
 
 from clinical_platform.infrastructure import DuckDBStore
+
+
+def _acquire_output_lock(output_dir: Path) -> BinaryIO:
+    lock_file = (output_dir / ".clinical-platform.lock").open("a+b")
+    lock_file.seek(0, os.SEEK_END)
+    if lock_file.tell() == 0:
+        lock_file.write(b"\0")
+        lock_file.flush()
+
+    lock_file.seek(0)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            while True:
+                try:
+                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EDEADLK):
+                        raise
+                    time.sleep(0.1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+    except Exception:
+        lock_file.close()
+        raise
+    return lock_file
+
+
+def _release_output_lock(lock_file: BinaryIO) -> None:
+    try:
+        lock_file.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+    finally:
+        lock_file.close()
 
 
 def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
@@ -16,9 +63,8 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
     output_dir = output_dir.expanduser().resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    lock_fd = os.open(output_dir, os.O_RDONLY)
+    lock_file = _acquire_output_lock(output_dir)
     try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX)
         final_paths = tuple(output_dir / name for name in ("clinical.duckdb", "audit.csv", "summary.json"))
         existing_paths = [path for path in final_paths if path.exists()]
         if existing_paths:
@@ -56,8 +102,7 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
                     path.unlink(missing_ok=True)
                 raise
     finally:
-        fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        os.close(lock_fd)
+        _release_output_lock(lock_file)
 
     return summary
 
