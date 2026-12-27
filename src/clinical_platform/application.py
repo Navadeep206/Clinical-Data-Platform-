@@ -133,12 +133,12 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
                 store = DuckDBStore(working_database, pseudonym_key=pseudonym_key)
                 try:
                     store.build(data_dir)
-                    raw_answer, shifted_answer = store.verify_date_shift_invariance()
+                    raw_answer, shifted_answer = store.queries.verify_date_shift_invariance()
                     if raw_answer != shifted_answer:
                         raise RuntimeError("Date shifting changed the research answer.")
 
-                    summary = store.summary(shifted_answer)
-                    store.export_audit(working_audit)
+                    summary = store.queries.summary(shifted_answer)
+                    store.queries.export_audit(working_audit)
                 finally:
                     store.close()
 
@@ -165,4 +165,4 @@ def count_aggregate(database: Path, kind: str, value: str, threshold: float | No
     if not (database.parent / "summary.json").is_file():
         raise FileNotFoundError(f"Output set is not marked complete: {database.parent}")
     with DuckDBStore(database, read_only=True) as store:
-        return store.safe_count(kind, value, threshold)
+        return store.queries.safe_count(kind, value, threshold)

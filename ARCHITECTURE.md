@@ -1,6 +1,6 @@
 # Architecture boundaries
 
-The project is a small, single-process Python CLI backed by DuckDB. It uses four modules with explicit jobs; it does not need a web layer, service framework, or generic repository abstraction for the current challenge.
+The project is a small, single-process Python CLI backed by DuckDB. Its modules have explicit jobs; it does not need a web layer, service framework, or generic repository abstraction for the current challenge.
 
 ## Module ownership
 
@@ -9,18 +9,21 @@ The project is a small, single-process Python CLI backed by DuckDB. It uses four
 | `cli.py` | Argument parsing, command selection, user-facing output, and exit codes. | SQL, CSV transformation rules, and clinical policy. |
 | `application.py` | The `run` and `count` use cases: coordinates pipeline execution, invariant checks, output publishing, and aggregate queries. | DuckDB query details and CSV column mapping. |
 | `domain.py` | Small deterministic rules that are independent of storage, such as unit aliases and patient date-shift calculation. | Filesystem, DuckDB, CLI, and framework dependencies. |
-| `infrastructure.py` | CSV schema adaptation, DuckDB staging and set-based transformations, persistence, and SQL execution. | CLI formatting, process handling, and filesystem publication orchestration. |
+| `infrastructure.py` | CSV schema adaptation, DuckDB staging and set-based transformations, persistence, and SQL execution for ingestion. | CLI formatting, process handling, aggregate query policy, and filesystem publication orchestration. |
+| `queries.py` | Research-cohort verification, aggregate queries, threshold suppression, summary creation, and audit export. | CSV ingestion and CLI presentation. |
 
 ## Current dependency direction
 
 ```mermaid
 flowchart TD
     CLI[cli.py] --> APP[application.py: run and count use cases]
-    APP --> STORE[infrastructure.py]
+    APP --> STORE[infrastructure.py: DuckDBStore]
+    STORE --> QUERY[queries.py: DuckDBQueryService]
     STORE --> DOMAIN[domain.py]
+    QUERY --> DOMAIN
 ```
 
-Both CLI commands call application use cases. The application layer owns sequencing and policy; `DuckDBStore` owns SQL execution and persistence. Dependency direction must not reverse: domain code never imports application, infrastructure, or CLI modules.
+CLI commands call application use cases. The application layer owns sequencing and output publication; `DuckDBStore` owns ingest-side SQL and persistence, while `DuckDBQueryService` owns research and aggregate query behavior. Dependency direction must not reverse: domain code never imports application, infrastructure, queries, or CLI modules.
 
 ## Data flow and persistence boundary
 
@@ -33,7 +36,7 @@ flowchart LR
     DB --> SUMMARY[summary.json]
 ```
 
-Raw identifiers are needed to join source files, so they stay in temporary staging tables. Persistent clinical tables contain per-run keyed surrogate patient IDs and shifted dates. Audit outputs contain reason totals only; they do not retain source row locations or raw values. The source dataset and generated database are local inputs/outputs, not repository assets.
+Raw identifiers are needed to join source files, so they stay in temporary staging tables. Persistent clinical tables contain keyed surrogate patient IDs and shifted dates. Audit outputs contain reason totals in the database and opaque row references in `audit.csv`; `audit locate` resolves a reference locally without exporting row numbers or raw values. The source dataset, generated database, and private key are local inputs/outputs, not repository assets.
 
 ## Change rules
 
@@ -41,7 +44,7 @@ Raw identifiers are needed to join source files, so they stay in temporary stagi
 - Put storage-independent decisions in `domain.py` only when they are small and directly reusable. Keep CSV- and SQL-specific behavior in `infrastructure.py`.
 - Keep the pipeline sequence and output lifecycle in `application.py`; keep presentation and process exit behavior in `cli.py`.
 - Bind user-provided values in SQL. Any dynamic identifier must come from a fixed allowlist or be safely quoted.
-- Add a module or abstraction only when it owns a distinct responsibility used by more than one path. Avoid splitting the current short workflow into pass-through layers.
+- Keep ingestion and query/report responsibilities separate while avoiding pass-through layers.
 - Preserve the raw-to-persistent privacy boundary and exact cohort-membership date-shift check when changing ingestion or query behavior.
 
 ## Smallest useful test boundary

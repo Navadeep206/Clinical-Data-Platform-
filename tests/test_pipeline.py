@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 from clinical_platform.application import locate_audit_record, run_pipeline
-from clinical_platform.domain import normalize_drug_name
-from clinical_platform.infrastructure import DuckDBStore, PrivacySuppressed
+from clinical_platform.domain import PrivacySuppressed, normalize_drug_name
+from clinical_platform.infrastructure import DuckDBStore
 
 
 def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> None:
@@ -103,7 +103,6 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(self.summary["date_shift_invariance_verified"])
         self.assertEqual(self.summary["normalization_metrics"]["normalized_metformin_rows"], 12)
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
-            self.assertIsInstance(store._research_patient_ids(True), set)
             self.assertEqual(
                 store.connection.execute(
                     "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
@@ -219,11 +218,11 @@ class PipelineTests(unittest.TestCase):
     def test_aggregate_below_threshold_is_suppressed(self) -> None:
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
             with self.assertRaises(PrivacySuppressed):
-                store.safe_count("diagnosis", "SMALL-GROUP")
+                store.queries.safe_count("diagnosis", "SMALL-GROUP")
             for threshold in (float("nan"), float("inf"), float("-inf")):
                 with self.subTest(threshold=threshold):
                     with self.assertRaisesRegex(ValueError, "must be finite"):
-                        store.safe_count("lab", "4548-4", threshold)
+                        store.queries.safe_count("lab", "4548-4", threshold)
 
 
 if __name__ == "__main__":

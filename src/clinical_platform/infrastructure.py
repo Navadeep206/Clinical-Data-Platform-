@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import csv
 import hashlib
 import hmac
-import math
 from pathlib import Path
 
 import duckdb
@@ -14,11 +12,11 @@ from clinical_platform.domain import (
     HBA1C_CODE,
     HBA1C_UNIT,
     UNIT_CONVERSION,
-    PrivacySuppressed,
     normalize_drug_name,
     normalize_unit,
     patient_shift_days,
 )
+from clinical_platform.queries import DuckDBQueryService
 
 
 FILES = ("patients", "conditions", "medications", "observations")
@@ -52,6 +50,7 @@ class DuckDBStore:
         if not read_only and (pseudonym_key is None or len(pseudonym_key) < 32):
             raise ValueError("A pseudonym key of at least 32 bytes is required for ingestion.")
         self._pseudonym_key = pseudonym_key
+        self.queries = DuckDBQueryService(self.connection, self.metrics, pseudonym_key)
 
     def __enter__(self) -> "DuckDBStore":
         return self
@@ -460,100 +459,3 @@ class DuckDBStore:
         self.metrics["medications_missing_description"] = self.connection.execute(
             "SELECT count(*) FROM medications_stage WHERE description IS NULL"
         ).fetchone()[0]
-
-    def _research_patient_ids(self, shifted: bool) -> set[str]:
-        if shifted:
-            patients, conditions, medications, observations = "patients", "conditions", "medications", "observations"
-            obs_date = "o.observation_date"
-        else:
-            patients, conditions, medications, observations = "patient_map", "valid_conditions", "valid_medications", "valid_observations"
-            obs_date = "o.start_date"
-        rows = self.connection.execute(f"""
-            WITH first_metformin AS (
-                SELECT patient_id, min(start_date) AS first_date
-                FROM {medications}
-                WHERE lower(coalesce(drug_name, '')) = 'metformin'
-                GROUP BY patient_id
-            ), eligible AS (
-                SELECT f.patient_id, f.first_date
-                FROM first_metformin f JOIN {patients} p USING (patient_id)
-                WHERE f.first_date >= p.birth_date + INTERVAL '18 years'
-                  AND EXISTS (
-                    SELECT 1 FROM {conditions} c
-                    WHERE c.patient_id = f.patient_id AND c.code = '44054006'
-                  )
-            )
-            SELECT DISTINCT e.patient_id
-            FROM eligible e
-            WHERE EXISTS (
-                SELECT 1 FROM {observations} o
-                WHERE o.patient_id = e.patient_id AND o.code = '4548-4'
-                  AND o.{obs_date.split('.')[-1]} > e.first_date
-                  AND o.numeric_value > 5.7 AND o.unit = '%'
-            )
-        """).fetchall()
-        return {row[0] for row in rows}
-
-    def verify_date_shift_invariance(self) -> tuple[int, int]:
-        raw_patients = self._research_patient_ids(False)
-        shifted_patients = self._research_patient_ids(True)
-        if raw_patients != shifted_patients:
-            raise RuntimeError("Date shifting changed cohort membership.")
-        return len(raw_patients), len(shifted_patients)
-
-    def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
-        if threshold is not None and not math.isfinite(threshold):
-            raise ValueError("--greater-than must be finite")
-        if threshold is not None and kind != "lab":
-            raise ValueError("--greater-than is only valid for lab queries")
-        if kind == "diagnosis":
-            sql, params = "SELECT count(DISTINCT patient_id) FROM conditions WHERE code = ?", [value]
-        elif kind == "drug":
-            sql, params = "SELECT count(DISTINCT patient_id) FROM medications WHERE lower(drug_name) = lower(?)", [value]
-        elif kind == "lab":
-            sql = "SELECT count(DISTINCT patient_id) FROM observations WHERE code = ? AND numeric_value IS NOT NULL"
-            params = [value]
-            if threshold is not None:
-                sql += " AND numeric_value > ?"
-                params.append(threshold)
-        else:
-            raise ValueError("count kind must be diagnosis, lab, or drug")
-        count = self.connection.execute(sql, params).fetchone()[0]
-        if count < 10:
-            raise PrivacySuppressed("Count suppressed because it is below 10.")
-        return count
-
-    def summary(self, answer: int) -> dict:
-        audit = self.connection.execute(
-            "SELECT reason, row_count FROM audit ORDER BY reason"
-        ).fetchall()
-        rows = {
-            table: self.connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-            for table in ("patients", "conditions", "medications", "observations")
-        }
-        return {
-            "accepted_rows": rows,
-            "audit_rows_by_reason": {reason: count for reason, count in audit},
-            "date_shift_invariance_verified": True,
-            "research_answer": answer if answer >= 10 else None,
-            "research_answer_suppressed": answer < 10,
-            "source_rows": {name: self.metrics[f"{name}_source_rows"] for name in FILES},
-            "normalization_metrics": {
-                key: value for key, value in self.metrics.items() if not key.endswith("_source_rows")
-            },
-        }
-
-    def export_audit(self, path: Path) -> None:
-        events = self.connection.execute(
-            "SELECT source_file, source_row, reason FROM audit_events "
-            "ORDER BY source_file, source_row, reason"
-        ).fetchall()
-        with path.open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.writer(stream)
-            writer.writerow(("source_file", "record_ref", "reason"))
-            for source_file, source_row, reason in events:
-                token = f"{source_file}\0{source_row}".encode("utf-8")
-                record_ref = hmac.new(
-                    self._pseudonym_key, b"audit:" + token, hashlib.sha256
-                ).hexdigest()
-                writer.writerow((source_file, record_ref, reason))

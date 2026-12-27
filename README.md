@@ -56,7 +56,7 @@ The lookup prints only the source filename and row number. It requires the origi
 
 ## Architecture
 
-`cli.py` is the interface, `application.py` orchestrates the pipeline, `domain.py` contains pure normalization and date-shift rules, and `infrastructure.py` owns DuckDB and CSV access. See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and dependency rules.
+`cli.py` is the interface, `application.py` orchestrates use cases, `domain.py` contains pure normalization and date-shift rules, `infrastructure.py` handles DuckDB ingestion, and `queries.py` owns aggregate queries and reports. See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and dependency rules.
 
 ## AI log
 
