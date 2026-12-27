@@ -29,7 +29,7 @@ def _text(alias: str, column: str) -> str:
 
 def _date(alias: str, column: str) -> str:
     value = _text(alias, column)
-    return f"COALESCE(TRY_CAST(substr({value}, 1, 10) AS DATE), TRY_CAST({value} AS TIMESTAMP)::DATE)"
+    return f"COALESCE(TRY_CAST({value} AS DATE), TRY_CAST({value} AS TIMESTAMP)::DATE)"
 
 
 class DuckDBStore:
