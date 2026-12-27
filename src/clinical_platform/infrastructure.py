@@ -56,8 +56,8 @@ class DuckDBStore:
             raise FileNotFoundError(f"Missing required input: {path}")
         self.connection.execute(
             f"CREATE TEMP TABLE raw_{name} AS "
-            "SELECT row_number() OVER () AS source_row, * "
-            "FROM read_csv_auto(?, header=true, all_varchar=true)",
+            "SELECT ordinality AS source_row, * EXCLUDE (ordinality) "
+            "FROM read_csv_auto(?, header=true, all_varchar=true) WITH ORDINALITY",
             [str(path)],
         )
         self.metrics[f"{name}_source_rows"] = self.connection.execute(

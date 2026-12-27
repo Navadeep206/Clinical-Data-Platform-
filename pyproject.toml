@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A privacy-preserving clinical CSV pipeline for the Dumroo hackathon"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["duckdb>=1.1,<2"]
+dependencies = ["duckdb>=1.2,<2"]
 
 [project.scripts]
 clinical-platform = "clinical_platform.cli:main"
