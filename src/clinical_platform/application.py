@@ -64,5 +64,8 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
 
 def count_aggregate(database: Path, kind: str, value: str, threshold: float | None = None) -> int:
     """Run one privacy-thresholded aggregate query against a completed database."""
-    with DuckDBStore(database.expanduser().resolve(), read_only=True) as store:
+    database = database.expanduser().resolve()
+    if not (database.parent / "summary.json").is_file():
+        raise FileNotFoundError(f"Output set is not marked complete: {database.parent}")
+    with DuckDBStore(database, read_only=True) as store:
         return store.safe_count(kind, value, threshold)
