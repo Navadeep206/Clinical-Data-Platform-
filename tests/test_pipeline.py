@@ -34,7 +34,7 @@ def _fixture(folder: Path) -> None:
         medication_date = "2018-02-28" if index == 11 else "2020-01-10T22:00:00-08:00"
         observation_date = "2018-03-01" if index == 11 else "2020-01-20T01:00:00Z"
         conditions.append([condition_date, "", patient_id, "44054006", "Diabetes"])
-        medications.append([medication_date, "", patient_id, "rx-1", "Metformin Hydrochloride 500 mg Oral Tablet"])
+        medications.append([medication_date, "", patient_id, "rx-1", "24 HR Metformin hydrochloride 500 MG Extended Release Oral Tablet"])
         observations.append([observation_date, patient_id, "4548-4", "HbA1c", "6.1", "%"])
 
     conditions.append(["2020-01-01", "", "unknown-patient", "44054006", "Diabetes"])
@@ -73,6 +73,7 @@ class PipelineTests(unittest.TestCase):
 
             self.assertEqual(summary["research_answer"], 11)
             self.assertTrue(summary["date_shift_invariance_verified"])
+            self.assertEqual(summary["normalization_metrics"]["normalized_metformin_rows"], 12)
             with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
                 self.assertIsInstance(store._research_patient_ids(True), set)
                 self.assertEqual(
