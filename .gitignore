@@ -6,5 +6,6 @@ __pycache__/
 data/
 build/
 build-demo/
+build-*/
 *.duckdb
 *.wal
