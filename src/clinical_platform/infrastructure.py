@@ -9,7 +9,14 @@ from pathlib import Path
 
 import duckdb
 
-from clinical_platform.domain import HBA1C_CODE, HBA1C_UNIT, UNIT_CONVERSION, normalize_unit, patient_shift_days
+from clinical_platform.domain import (
+    HBA1C_CODE,
+    HBA1C_UNIT,
+    UNIT_CONVERSION,
+    PrivacySuppressed,
+    normalize_unit,
+    patient_shift_days,
+)
 
 
 FILES = ("patients", "conditions", "medications", "observations")
@@ -462,7 +469,3 @@ class DuckDBStore:
             f"COPY (SELECT reason, row_count FROM audit ORDER BY reason) "
             f"TO {target} (FORMAT CSV, HEADER TRUE)"
         )
-
-
-class PrivacySuppressed(Exception):
-    """Raised when an aggregate could expose a group smaller than ten."""

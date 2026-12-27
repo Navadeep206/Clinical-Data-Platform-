@@ -1,9 +1,9 @@
-"""Pipeline use case; infrastructure details stay in DuckDBStore."""
+"""Application use cases for pipeline runs and aggregate queries."""
 
 from __future__ import annotations
 
-import json
 import fcntl
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -60,3 +60,9 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
         os.close(lock_fd)
 
     return summary
+
+
+def count_aggregate(database: Path, kind: str, value: str, threshold: float | None = None) -> int:
+    """Run one privacy-thresholded aggregate query against a completed database."""
+    with DuckDBStore(database.expanduser().resolve(), read_only=True) as store:
+        return store.safe_count(kind, value, threshold)

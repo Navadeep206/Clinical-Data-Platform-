@@ -9,8 +9,8 @@ from pathlib import Path
 
 import duckdb
 
-from clinical_platform.application import run_pipeline
-from clinical_platform.infrastructure import DuckDBStore, PrivacySuppressed
+from clinical_platform.application import count_aggregate, run_pipeline
+from clinical_platform.domain import PrivacySuppressed
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -44,8 +44,7 @@ def main() -> int:
         return 0
 
     try:
-        with DuckDBStore(args.database, read_only=True) as store:
-            result = store.safe_count(args.kind, args.value, args.greater_than)
+        result = count_aggregate(args.database, args.kind, args.value, args.greater_than)
     except PrivacySuppressed:
         print("SUPPRESSED (<10)")
         return 2

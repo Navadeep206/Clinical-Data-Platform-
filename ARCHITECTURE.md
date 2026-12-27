@@ -7,21 +7,20 @@ The project is a small, single-process Python CLI backed by DuckDB. It uses four
 | Module | Owns | Keep out |
 | --- | --- | --- |
 | `cli.py` | Argument parsing, command selection, user-facing output, and exit codes. | SQL, CSV transformation rules, and clinical policy. |
-| `application.py` | The `run` use case: resolves paths, coordinates the build and invariant check, and publishes completed outputs. | DuckDB query details and CSV column mapping. |
+| `application.py` | The `run` and `count` use cases: coordinates pipeline execution, invariant checks, output publishing, and aggregate queries. | DuckDB query details and CSV column mapping. |
 | `domain.py` | Small deterministic rules that are independent of storage, such as unit aliases and patient date-shift calculation. | Filesystem, DuckDB, CLI, and framework dependencies. |
-| `infrastructure.py` | CSV schema adaptation, DuckDB staging and set-based transformations, auditing, persistence, research query, and aggregate count query. | CLI formatting and filesystem orchestration beyond database/audit operations. |
+| `infrastructure.py` | CSV schema adaptation, DuckDB staging and set-based transformations, persistence, and SQL execution. | CLI formatting, process handling, and filesystem publication orchestration. |
 
 ## Current dependency direction
 
 ```mermaid
 flowchart TD
-    CLI[cli.py] --> APP[application.py: run use case]
-    CLI --> STORE[infrastructure.py: count command]
-    APP --> STORE
+    CLI[cli.py] --> APP[application.py: run and count use cases]
+    APP --> STORE[infrastructure.py]
     STORE --> DOMAIN[domain.py]
 ```
 
-The `count` CLI currently calls `DuckDBStore` directly, while the full pipeline goes through `application.py`. Keep that small command path as-is unless query behavior needs orchestration or another storage implementation; if it grows, move the use case into `application.py` before adding another layer. Dependency direction must not reverse: domain code never imports application, infrastructure, or CLI modules.
+Both CLI commands call application use cases. The application layer owns sequencing and policy; `DuckDBStore` owns SQL execution and persistence. Dependency direction must not reverse: domain code never imports application, infrastructure, or CLI modules.
 
 ## Data flow and persistence boundary
 
