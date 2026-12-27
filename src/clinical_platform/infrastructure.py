@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import math
 import secrets
 from pathlib import Path
 
@@ -436,6 +437,8 @@ class DuckDBStore:
         return len(raw_patients), len(shifted_patients)
 
     def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
+        if threshold is not None and not math.isfinite(threshold):
+            raise ValueError("--greater-than must be finite")
         if threshold is not None and kind != "lab":
             raise ValueError("--greater-than is only valid for lab queries")
         if kind == "diagnosis":

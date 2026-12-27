@@ -104,6 +104,10 @@ class PipelineTests(unittest.TestCase):
             with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
                 with self.assertRaises(PrivacySuppressed):
                     store.safe_count("diagnosis", "SMALL-GROUP")
+                for threshold in (float("nan"), float("inf"), float("-inf")):
+                    with self.subTest(threshold=threshold):
+                        with self.assertRaisesRegex(ValueError, "must be finite"):
+                            store.safe_count("lab", "4548-4", threshold)
 
 
 if __name__ == "__main__":
