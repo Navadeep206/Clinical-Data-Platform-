@@ -167,6 +167,9 @@ class DuckDBStore:
         else:
             unit_expr = "NULL::VARCHAR"
             description_expr = _text("r", value_col) if table == "medications" else "NULL::VARCHAR"
+        source_value_expr = _text("r", value_col) if table == "observations" else "NULL::VARCHAR"
+        numeric_expr = f"TRY_CAST({source_value_expr} AS DOUBLE)"
+        safe_value_expr = f"CASE WHEN isfinite({numeric_expr}) THEN CAST({numeric_expr} AS VARCHAR) END"
         self.connection.execute(f"""
             CREATE TEMP TABLE {table}_stage AS
             SELECT source_row, {_text('r', patient_col)} AS source_id,
@@ -176,8 +179,9 @@ class DuckDBStore:
                    {stop_source_expr} AS stop_source,
                    {description_expr} AS description,
                    {unit_expr} AS unit,
-                   {_text('r', value_col) if table == 'observations' else 'NULL::VARCHAR'} AS value_text,
-                   TRY_CAST({_text('r', value_col) if table == 'observations' else 'NULL::VARCHAR'} AS DOUBLE) AS numeric_value
+                   {source_value_expr} AS source_value,
+                   {safe_value_expr if table == 'observations' else 'NULL::VARCHAR'} AS value_text,
+                   {numeric_expr if table == 'observations' else 'NULL::DOUBLE'} AS numeric_value
             FROM raw_{table} r
         """)
 
@@ -260,9 +264,15 @@ class DuckDBStore:
         self._child_stage("observations", "DATE")
         self._audit_child_basics("observations", "observations.csv")
         conversion_code, source_unit, target_unit, factor = UNIT_CONVERSION
-        self.metrics["blank_observation_values"] = self.connection.execute(
+        self.metrics["observations_without_numeric_value"] = self.connection.execute(
             "SELECT count(*) FROM observations_stage WHERE value_text IS NULL"
         ).fetchone()[0]
+        self._audit(
+            "observations.csv",
+            "source_value IS NOT NULL AND numeric_value IS NULL",
+            "non_numeric_value_redacted",
+            "observations_stage",
+        )
         raw_units = self.connection.execute(
             "SELECT DISTINCT unit FROM observations_stage WHERE unit IS NOT NULL"
         ).fetchall()

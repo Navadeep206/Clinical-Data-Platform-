@@ -13,7 +13,7 @@ The input directory must contain four headered CSV files. Extra source columns a
 | `medications.csv` | `PATIENT` / `Id`, `CODE` / `LOINC` / `RxNorm`, `DESCRIPTION` (or `VALUE`), `START`, `STOP` / `END` | Patient reference, code, and start date are required. Stop date may be blank. Description drives the normalized drug name. |
 | `observations.csv` | `PATIENT` / `Id`, `CODE` / `LOINC` / `RxNorm`, `DATE`, `VALUE`, `UNITS` / `UNIT` | Patient reference, code, and date are required. Values are retained as text and also safely parsed as numbers when possible. Unit may be blank only when no numeric unit inference is needed or a canonical unit is available. |
 
-CSV fields are loaded as text first. Dates accept date or timestamp text and are reduced to calendar dates; malformed required dates are audited and excluded. Optional date fields that are blank become null. A nonnumeric observation remains available as text, while numeric comparisons use only successfully parsed numeric values.
+CSV fields are loaded as text first. Dates accept date or timestamp text and are reduced to calendar dates; malformed required dates are audited and excluded. Optional date fields that are blank become null. Observation values are retained only when they parse as finite numbers; arbitrary free text is discarded and counted in the audit to reduce the chance of persisting identifiers embedded in clinical notes.
 
 ## Keys and row handling
 

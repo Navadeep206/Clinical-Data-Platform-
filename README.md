@@ -42,6 +42,7 @@ python -m unittest discover -s tests -v
 - Drug descriptions are lowercased, common metformin brands are mapped to `metformin`, and trailing strengths are removed where recognizable. Other brand-to-generic mappings are not inferred without a drug terminology file.
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
 - Patient IDs are HMAC-derived with a fresh in-memory key for each run. The key is discarded when ingestion finishes, so IDs are intentionally not stable across separate runs.
+- Observation values that are not finite numbers are discarded and counted in the audit; free text is not persisted.
 - The threshold blocks single small-count queries, but repeated overlapping queries can still reveal a person. A production service should track query history and reject differencing or overlapping cohort requests; for broader release, add a privacy budget and noisy aggregates.
 
 ## Architecture
