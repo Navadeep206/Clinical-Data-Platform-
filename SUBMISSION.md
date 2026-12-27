@@ -16,6 +16,8 @@ Invalid dates, unknown patient references, missing required codes, duplicate row
 
 Aggregate queries suppress counts below 10. This does not prevent differencing across repeated overlapping queries; a production API should track query history and deny risky combinations or use a privacy budget.
 
+Patient pseudonyms are stable across records and tables within a run. A fresh key is discarded after each run, so separate runs cannot be linked by patient ID.
+
 The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 conditions, 371,210 medication rows, and 1,480,409 observations. After validation and deduplication, the output contains 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The query returned **66**. The audit records 94 duplicate medications, 9,041 duplicate observations, 14,640 incompatible-unit observations, and 70 medication intervals whose stop date precedes their start date. The date-shift invariant passed.
 
 ## Demo
