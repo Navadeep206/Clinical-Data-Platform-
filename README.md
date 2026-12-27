@@ -45,7 +45,7 @@ python -m unittest discover -s tests -v
 
 ## Architecture
 
-`cli.py` is the interface, `application.py` orchestrates the use case, `domain.py` contains pure normalization and date-shift rules, and `infrastructure.py` owns DuckDB and CSV access. The domain has no DuckDB dependency.
+`cli.py` is the interface, `application.py` orchestrates the pipeline, `domain.py` contains pure normalization and date-shift rules, and `infrastructure.py` owns DuckDB and CSV access. See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and dependency rules.
 
 ## AI log
 
