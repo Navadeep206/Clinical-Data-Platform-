@@ -13,7 +13,7 @@ pip install .
 clinical-platform run --data-dir /path/to/coherent-clinical-data-csv --output-dir build
 ```
 
-The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. It stages the sanitized DuckDB database, `audit.csv`, and `summary.json` before publishing them; source files and generated outputs are ignored by Git.
+The input directory must contain `patients.csv`, `conditions.csv`, `medications.csv`, and `observations.csv`. The pipeline refuses to overwrite any existing output artifact. Each run uses a unique staging directory and serializes publishers for the same output directory. The database and audit are renamed into place first; `summary.json` is published last and marks a complete output set. Source files and generated outputs are ignored by Git.
 
 ## Aggregate query interface
 
@@ -34,8 +34,8 @@ python -m unittest discover -s tests -v
 ## Rules and safeguards
 
 - The research cohort uses SNOMED `44054006` at any date, the earliest metformin start date, age 18 or older on that date, and an HbA1c value over 5.7% on a later calendar date.
-- Dates are parsed to calendar dates before a deterministic per-patient shift is applied to every date in all four files. The pipeline compares the answer before and after shifting and stops if it changes.
-- Patient IDs are replaced with stable surrogate IDs. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
+- Dates are parsed to calendar dates before a deterministic per-patient shift is applied to every date in all four files. The pipeline compares exact cohort membership before and after shifting and stops if it changes.
+- Patient IDs are replaced with keyed surrogate IDs that are stable within a run and change across runs. Names, addresses, and other direct identifiers are never copied into permanent tables or output files.
 - Duplicate rows and invalid references, required dates, codes, and incompatible units are counted by reason in `audit.csv`. Source file and row locations are not persisted. Optional missing stop/death dates become null.
 - HbA1c code `4548-4` is normalized to `%`. For other tests, the most common normalized unit is used; blank units inherit it, while incompatible units and numeric rows with no inferable unit are rejected and audited.
 - Equivalent enzyme units `[iU]/L` and `U/L` are unified. The `10834-0` values in `g/dL` are converted to `g/L`. For LOINC `33914-3`, `mL/min` and `mL/min/{1.73_m2}` have different clinical meaning, so the minority unit is audited and excluded rather than guessed into the indexed scale.

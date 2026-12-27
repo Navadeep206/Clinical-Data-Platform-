@@ -30,11 +30,11 @@ flowchart LR
     CSV[Four source CSV files] --> RAW[Temporary DuckDB staging]
     RAW --> CLEAN[Validated and normalized temporary tables]
     CLEAN --> DB[Persistent pseudonymous clinical tables]
-    RAW --> AUDIT[audit.csv]
+    RAW --> AUDIT[Aggregated audit counts]
     DB --> SUMMARY[summary.json]
 ```
 
-Raw identifiers are needed to join source files, so they stay in temporary staging tables. Persistent clinical tables contain surrogate patient IDs and shifted dates. Audit rows identify source file, row, and reason; they should not contain raw values or patient identifiers. The source dataset and generated database are local inputs/outputs, not repository assets.
+Raw identifiers are needed to join source files, so they stay in temporary staging tables. Persistent clinical tables contain per-run keyed surrogate patient IDs and shifted dates. Audit outputs contain reason totals only; they do not retain source row locations or raw values. The source dataset and generated database are local inputs/outputs, not repository assets.
 
 ## Change rules
 
