@@ -1,7 +1,23 @@
 # AI use log
 
-- **Tool used:** Codex, for requirements breakdown, architecture discussion, implementation, and documentation.
-- **What it helped with:** proposing a compact Python/DuckDB layout, translating the cohort definition into SQL, and making aggregate audit reporting and privacy suppression explicit.
-- **What AI got wrong:** it initially misread a planning message as permission to begin implementation. During final review it also found that an earlier test run did not cover the current DuckDB date-shift type and the supplied `24 HR Metformin` description, so the earlier full-data result was not reliable. Those defects were fixed and rerun before the demo was refreshed.
-- **What changed or was rejected:** the code stays in one small package with a CLI, application use cases, pure domain rules, and one DuckDB adapter. A larger framework and row-by-row CSV processing were rejected. Final hardening added per-run keyed pseudonyms, per-row audit events with opaque references, free-text value redaction, finite-number checks, exact cohort-membership verification, strict date parsing, consistent unit conversion, and serialized output publication.
-- **Verification:** after the final hardening changes, `python -m unittest discover -s tests -v` passed four focused tests. A fresh run on the supplied dataset returned 66, verified date-shift invariance, and produced 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The per-row audit contains 132,153 events. `clinical-platform count --kind diagnosis --value 44054006` returned 382. The exact CLI output is in `DEMO.md`.
+## What AI was used for
+
+Codex helped interpret the challenge requirements, discuss a nine-phase plan and a small Python/DuckDB architecture, implement the pipeline and CLI, review edge cases, write focused tests, and prepare the submission and demo. The project uses the supplied synthetic dataset; no real patient data, credentials, or external patient records were used.
+
+## What AI got wrong
+
+- Codex began implementation after a planning discussion even though the user had said not to start. The user corrected this. Work resumed only after the user explicitly requested phases, and the user repeatedly directed the work toward small, maintainable changes instead of a large code dump.
+- An early full-data run was not trustworthy: the date-shift path hit a DuckDB `DATE` plus integer type issue, and medication normalization missed descriptions prefixed with `24 HR`. A unit-normalization fixture also had a tie whose expected winner did not match the implementation's deterministic rule. These were fixed, then the full-data demo was regenerated from a fresh run.
+- An earlier design could publish or leave partial output on failure. The final pipeline uses serialized publication and checks that the eligible patient set remains identical after date shifting.
+
+## User decisions and changes made
+
+The user set the project boundaries: keep the supplied dataset in its chosen location, use nine phases, prioritize clean architecture and maintainability, and address issues as small reviewable changes. The implementation follows a compact package with a CLI, application use cases, domain rules, and a DuckDB adapter. A larger framework and row-by-row CSV processing were not used.
+
+During review, the implementation added or corrected strict date parsing, impossible interval handling, generic ingredient normalization for the observed medication descriptions, consistent observation units, finite-number validation, exact cohort membership checks, per-row rejection/removal audit events, and query suppression below 10. Direct identifiers and source patient IDs are not emitted. The project keeps per-run keyed pseudonyms and opaque audit references. An unknown brand-only medication outside the supplied vocabulary is not mapped by guessing; broader terminology coverage would need a terminology source. Query-history controls for combined-query disclosure are explained as a limitation because the brief asks for that explanation but does not require implementing the controls.
+
+## Verification evidence
+
+The recorded final demo uses the supplied synthetic dataset. It reports a research answer of **66**, 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The audit has 132,153 events. The diagnosis count for SNOMED `44054006` is 382. The demo transcript records four passing unit tests, including synthetic bad-input audit checks, aggregate suppression, and date-shift invariance. See [DEMO.md](DEMO.md) for the captured command output and [DATA_CONTRACT.md](DATA_CONTRACT.md) for the input and normalization rules.
+
+The tests use a small synthetic fixture derived from the challenge schema. The full supplied-data run and output counts are captured in the demo; the unit tests do not load the entire dataset. AI-generated changes were reviewed against the brief and checked with the recorded test and CLI runs, but the final scoring remains the judges' decision.
