@@ -9,10 +9,13 @@ import hmac
 import json
 import os
 import secrets
+import stat
 import tempfile
 import time
 from pathlib import Path
 from typing import BinaryIO
+
+import duckdb
 
 from clinical_platform.infrastructure import FILES, DuckDBStore
 
@@ -77,8 +80,18 @@ def _load_or_create_pseudonym_key(path: Path) -> bytes:
                 stream.write(key)
                 stream.flush()
                 os.fsync(stream.fileno())
+    if path.is_symlink():
+        raise ValueError(f"Pseudonym key must not be a symbolic link: {path}")
     if len(key) < 32:
         raise ValueError(f"Pseudonym key must contain at least 32 bytes: {path}")
+    if os.name != "nt":
+        metadata = path.stat()
+        if metadata.st_uid != os.geteuid():
+            raise PermissionError(f"Pseudonym key must be owned by the current user: {path}")
+        if stat.S_IMODE(metadata.st_mode) & 0o077:
+            os.chmod(path, 0o600)
+            if stat.S_IMODE(path.stat().st_mode) & 0o077:
+                raise PermissionError(f"Pseudonym key must be owner-only: {path}")
     return key
 
 
@@ -93,19 +106,25 @@ def locate_audit_record(output_dir: Path, data_dir: Path, record_ref: str) -> tu
     if len(record_ref) != 64:
         raise ValueError("Audit reference must be a 64-character SHA-256 HMAC.")
 
-    for table in FILES:
-        source_file = f"{table}.csv"
-        path = data_dir / source_file
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing required input: {path}")
-        with path.open(newline="", encoding="utf-8-sig") as stream:
-            rows = csv.reader(stream)
-            next(rows, None)
-            for source_row, _ in enumerate(rows, start=1):
+    connection = duckdb.connect(":memory:")
+    try:
+        for table in FILES:
+            source_file = f"{table}.csv"
+            path = data_dir / source_file
+            if not path.is_file():
+                raise FileNotFoundError(f"Missing required input: {path}")
+            rows = connection.execute(
+                "SELECT ordinality FROM read_csv_auto(?, header=true, all_varchar=true) "
+                "WITH ORDINALITY",
+                [str(path)],
+            )
+            for (source_row,) in rows.fetchall():
                 token = f"{source_file}\0{source_row}".encode("utf-8")
                 candidate = hmac.new(key, b"audit:" + token, hashlib.sha256).hexdigest()
                 if hmac.compare_digest(candidate, record_ref):
                     return source_file, source_row
+    finally:
+        connection.close()
     raise ValueError("Audit reference was not found in the supplied CSV files.")
 
 

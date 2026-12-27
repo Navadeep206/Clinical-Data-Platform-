@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import csv
+import os
+import stat
 import tempfile
 import unittest
 from pathlib import Path
 
-from clinical_platform.application import locate_audit_record, run_pipeline
+from clinical_platform.application import (
+    _load_or_create_pseudonym_key,
+    locate_audit_record,
+    run_pipeline,
+)
 from clinical_platform.domain import PrivacySuppressed, normalize_drug_name
 from clinical_platform.infrastructure import DuckDBStore
 
@@ -55,6 +61,9 @@ def _fixture(folder: Path) -> None:
         ["2020-04-02", "synthetic-0", "10834-0", "Bad qualitative", "not numeric", "g/dL"],
         ["2020-04-03", "synthetic-0", "unit-text-vote", "Text-only", "Positive", "alpha-unit"],
         ["2020-04-04", "synthetic-0", "unit-text-vote", "Numeric", "2", "zeta-unit"],
+        ["2020-04-05", "synthetic-0", "blank-value", "Missing", "", "unit"],
+        ["2020-04-06", "synthetic-0", "unit-tie", "Tie A", "1", "alpha-unit"],
+        ["2020-04-07", "synthetic-1", "unit-tie", "Tie B", "2", "zeta-unit"],
     ])
     observations.append(["2020-03-01", "synthetic-0", "unit-skew", "Test", "1", "alpha-unit"])
     observations.extend([
@@ -97,6 +106,7 @@ class DomainTests(unittest.TestCase):
             "Glyburide 5 MG / Metformin Hydrochloride 500 MG Oral Tablet": "glyburide / metformin",
             "Janumet (sitagliptin / metformin)": "sitagliptin / metformin",
             "Glyburide / 24 HR Metformin 500 MG Oral Tablet": "glyburide / metformin",
+            "Glyburide/Metformin 500 MG Oral Tablet": "glyburide / metformin",
         }
         for source, expected in examples.items():
             with self.subTest(source=source):
@@ -116,7 +126,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(self.summary["research_answer"], 11)
         self.assertTrue(self.summary["date_shift_invariance_verified"])
         self.assertEqual(self.summary["normalization_metrics"]["normalized_metformin_rows"], 24)
-        self.assertEqual(self.summary["normalization_metrics"]["non_numeric_observation_rows_excluded"], 4)
+        self.assertEqual(self.summary["normalization_metrics"]["non_numeric_observation_rows_excluded"], 5)
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:
             self.assertEqual(store.queries.safe_count("drug", "glyburide"), 12)
             self.assertEqual(store.queries.safe_count("drug", "metformin"), 12)
@@ -126,6 +136,12 @@ class PipelineTests(unittest.TestCase):
                     "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
                 ).fetchall(),
                 [("zeta-unit",)],
+            )
+            self.assertEqual(
+                store.connection.execute(
+                    "SELECT count(*) FROM observations WHERE code = 'unit-tie'"
+                ).fetchone()[0],
+                0,
             )
             self.assertEqual(
                 store.connection.execute(
@@ -193,6 +209,8 @@ class PipelineTests(unittest.TestCase):
             "unknown_patient": 2,
             "missing_or_invalid_date": 1,
             "inconsistent_unit": 2,
+            "ambiguous_canonical_unit": 2,
+            "missing_observation_value": 1,
             "numeric_value_missing_unit": 1,
             "duplicate_condition": 1,
             "unit_conversion_overflow": 1,
@@ -235,6 +253,35 @@ class PipelineTests(unittest.TestCase):
                 if source_row in text_rows:
                     text_events.append(event["reason"])
         self.assertEqual(text_events, ["non_numeric_value_redacted"] * len(text_rows))
+        self.assertEqual(self.summary["audit_rows_by_reason"]["missing_observation_value"], 1)
+
+    def test_audit_locator_uses_csv_parser_rows_when_blank_lines_exist(self) -> None:
+        conditions_path = self.data / "conditions.csv"
+        contents = conditions_path.read_text(encoding="utf-8")
+        header, remainder = contents.split("\n", 1)
+        conditions_path.write_text(header + "\n\n" + remainder, encoding="utf-8")
+        with (self.output / "audit.csv").open(newline="", encoding="utf-8") as stream:
+            events = [
+                row for row in csv.DictReader(stream)
+                if row["source_file"] == "conditions.csv" and row["reason"] == "unknown_patient"
+            ]
+        located_rows = {
+            locate_audit_record(self.output, self.data, event["record_ref"])
+            for event in events
+        }
+        self.assertEqual(located_rows, {("conditions.csv", 13), ("conditions.csv", 14)})
+
+    def test_pseudonym_key_permissions_are_repaired_and_symlinks_rejected(self) -> None:
+        key_path = self.output / ".permission-check.key"
+        key_path.write_bytes(b"k" * 32)
+        os.chmod(key_path, 0o644)
+        self.assertEqual(_load_or_create_pseudonym_key(key_path), b"k" * 32)
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(key_path.stat().st_mode), 0o600)
+            link_path = self.output / ".linked-key"
+            link_path.symlink_to(key_path)
+            with self.assertRaisesRegex(ValueError, "symbolic link"):
+                _load_or_create_pseudonym_key(link_path)
 
     def test_count_trims_values_and_audit_export_order_is_opaque(self) -> None:
         with DuckDBStore(self.output / "clinical.duckdb", read_only=True) as store:

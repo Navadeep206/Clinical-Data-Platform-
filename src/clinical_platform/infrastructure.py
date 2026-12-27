@@ -123,7 +123,9 @@ class DuckDBStore:
                                WHEN 'condition_stop_before_start' THEN 5
                                WHEN 'medication_stop_before_start' THEN 5
                                WHEN 'inconsistent_unit' THEN 6
+                               WHEN 'ambiguous_canonical_unit' THEN 6
                                WHEN 'numeric_value_missing_unit' THEN 7
+                               WHEN 'missing_observation_value' THEN 8
                                WHEN 'non_finite_numeric_value' THEN 8
                                WHEN 'non_numeric_value_redacted' THEN 8
                                WHEN 'unit_conversion_overflow' THEN 9
@@ -370,6 +372,12 @@ class DuckDBStore:
         conversion_code, source_unit, target_unit, factor = UNIT_CONVERSION
         self._audit(
             "observations.csv",
+            "source_value IS NULL",
+            "missing_observation_value",
+            "observations_stage",
+        )
+        self._audit(
+            "observations.csv",
             "source_value IS NOT NULL AND TRY_CAST(source_value AS DOUBLE) IS NULL",
             "non_numeric_value_redacted",
             "observations_stage",
@@ -402,18 +410,34 @@ class DuckDBStore:
               AND numeric_value IS NOT NULL AND NOT isfinite(numeric_value * {factor})
         """)
         self.connection.execute(f"""
-            CREATE TEMP TABLE observation_units AS
+            CREATE TEMP TABLE unit_frequencies AS
             WITH unit_observations AS (
                 SELECT DISTINCT s.source_id, s.code, s.start_date, s.value_text,
                                 s.numeric_value, s.unit
                 FROM observations_normalized s JOIN patient_map p USING (source_id)
                 WHERE s.code IS NOT NULL AND s.unit IS NOT NULL AND s.start_date IS NOT NULL
                   AND s.numeric_value IS NOT NULL
-            ), ranked_units AS (
-                SELECT code, unit, count(*) AS frequency,
-                       row_number() OVER (PARTITION BY code ORDER BY count(*) DESC, unit) AS rank
-                FROM unit_observations
-                GROUP BY code, unit
+            )
+            SELECT code, unit, count(*) AS frequency
+            FROM unit_observations
+            GROUP BY code, unit
+        """)
+        self.connection.execute(f"""
+            CREATE TEMP TABLE ambiguous_unit_codes AS
+            SELECT code FROM (
+                SELECT code, rank() OVER (PARTITION BY code ORDER BY frequency DESC) AS frequency_rank
+                FROM unit_frequencies
+            ) ranked
+            WHERE frequency_rank = 1
+              AND code NOT IN ({_literal(conversion_code)}, {_literal(HBA1C_CODE)})
+            GROUP BY code HAVING count(*) > 1
+        """)
+        self.connection.execute(f"""
+            CREATE TEMP TABLE observation_units AS
+            WITH ranked_units AS (
+                SELECT code, unit, frequency,
+                       rank() OVER (PARTITION BY code ORDER BY frequency DESC) AS frequency_rank
+                FROM unit_frequencies
             ), canonical_units AS (
                 SELECT code,
                        CASE
@@ -421,12 +445,19 @@ class DuckDBStore:
                          WHEN code = {_literal(HBA1C_CODE)} THEN {_literal(HBA1C_UNIT)}
                          ELSE unit
                        END AS unit
-                FROM ranked_units WHERE rank = 1
+                FROM ranked_units WHERE frequency_rank = 1
+                  AND code NOT IN (SELECT code FROM ambiguous_unit_codes)
                 UNION ALL
                 SELECT {_literal(HBA1C_CODE)}, {_literal(HBA1C_UNIT)}
                 WHERE NOT EXISTS (SELECT 1 FROM ranked_units WHERE code = {_literal(HBA1C_CODE)})
             )
             SELECT DISTINCT code, unit FROM canonical_units
+        """)
+        self.connection.execute("""
+            INSERT INTO audit
+            SELECT 'observations.csv', s.source_row, 'ambiguous_canonical_unit'
+            FROM observations_normalized s JOIN ambiguous_unit_codes a USING (code)
+            WHERE s.start_date IS NOT NULL AND s.numeric_value IS NOT NULL AND s.unit IS NOT NULL
         """)
         self.connection.execute(f"""
             INSERT INTO audit
@@ -434,7 +465,7 @@ class DuckDBStore:
             FROM observations_normalized s LEFT JOIN observation_units u USING (code)
             WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
               AND s.numeric_value IS NOT NULL
-              AND s.unit IS NOT NULL AND (u.unit IS NULL OR s.unit <> u.unit)
+              AND s.unit IS NOT NULL AND u.unit IS NOT NULL AND s.unit <> u.unit
               AND NOT (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)})
         """)
         self.connection.execute("""

@@ -29,8 +29,8 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 
 - Observation units are trimmed and matched without regard to case for known aliases. `percent` and `percentage` become `%`; `mg/dl`, `mmol/l`, and `mmol/mol` are normalized to their standard display; `[iU]/L` becomes `U/L`.
 - HbA1c LOINC `4548-4` is defined in `%`.
-- For other codes, the most frequent nonblank normalized unit across unique observations is canonical. Rows with a different unit are audited, except `10834-0` values in `g/dL`, which are converted to `g/L` by multiplying by 10. Non-finite conversion results are audited and excluded.
-- A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Free-text observation values are discarded.
+- For other codes, the most frequent nonblank normalized unit across unique finite numeric observations is canonical. If multiple units tie for the highest frequency, the code has no inferred canonical unit: numeric rows with a unit are audited as `ambiguous_canonical_unit` and excluded. Rows with a different uniquely canonical unit are audited, except `10834-0` values in `g/dL`, which are converted to `g/L` by multiplying by 10. Non-finite conversion results are audited and excluded.
+- A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Blank observation values are audited as `missing_observation_value`; nonnumeric finite text and non-finite numeric values have distinct reasons. These rows are excluded before deduplication and canonical-unit voting.
 - LOINC `33914-3` has two clinically different source units, `mL/min/{1.73_m2}` and `mL/min`. The majority unit is selected as canonical; rows in the other scale are audited and excluded rather than converted.
 - Medication descriptions are reduced to ingredient names by removing strengths, dosage forms, and bracketed brand suffixes. Brand-only labels observed in this supplied dataset have explicit ingredient aliases. Unknown brand-only labels are retained without a guessed ingredient mapping; broader production use requires a terminology source.
 
@@ -58,4 +58,4 @@ Nonnumeric and non-finite observation values are excluded from the persisted tab
 
 ## Persistence boundary
 
-Source patient IDs are used only in temporary staging and joins. Permanent tables and generated outputs use keyed surrogate patient IDs and shifted dates; direct identifiers and source IDs are not persisted. The private `.clinical-platform.key` is generated once per output directory with owner-only permissions so pseudonyms remain stable across rebuilds. Preserve source data, generated database/audit outputs, and the key outside version control.
+Source patient IDs are used only in temporary staging and joins. Permanent tables and generated outputs use keyed surrogate patient IDs and shifted dates; direct identifiers and source IDs are not persisted. The private `.clinical-platform.key` is generated once per output directory with owner-only permissions so pseudonyms remain stable across rebuilds. Existing loose POSIX permissions are repaired to owner-only; symlinked keys and keys owned by another user are rejected. Preserve source data, generated database/audit outputs, and the key outside version control.

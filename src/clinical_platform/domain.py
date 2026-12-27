@@ -78,14 +78,15 @@ def normalize_drug_name(value: str | None) -> str | None:
 
     name = re.sub(r"\[[^\]]*\]", " ", name)
     name = re.sub(r"\bnda\d+\b", " ", name)
-    # Slash-separated ingredient components may each carry their own time
-    # release prefix, strength, and dosage form. Keep every ingredient.
-    ingredient_parts = re.split(r"\s+/\s+", name)
+    # Remove strength expressions first so a slash in a concentration such as
+    # 1 MG/ML is not mistaken for an ingredient separator. Ingredient slashes
+    # themselves do not require surrounding spaces in source labels.
+    name = _STRENGTH.sub(" ", name)
+    ingredient_parts = re.split(r"\s*/\s*", name)
     normalized_parts = []
     for part in ingredient_parts:
         part = re.sub(r"^(?:(?:abuse-deterrent\s+)?\d+\s*hr\s+)+", "", part)
         part = re.sub(r"^24\s*hr\s+", "", part)
-        part = _STRENGTH.sub(" ", part)
         part = _DOSAGE_FORM.sub(" ", part)
         part = re.sub(r"\b(?:hr|day)\b", " ", part)
         part = re.sub(r"[()]", " ", part)
