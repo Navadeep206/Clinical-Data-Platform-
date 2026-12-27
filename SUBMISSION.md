@@ -22,28 +22,8 @@ The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 co
 
 ## Demo
 
-Captured with the supplied dataset and the project virtual environment active. The synthetic tests exercise unknown patients, invalid dates, incompatible and missing units, duplicate rows, impossible intervals, conversion overflow, and a count below the privacy threshold.
-
-```console
-$ .venv312/bin/clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-current-final
-Research answer: 66
-Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-current-final
-
-$ .venv312/bin/clinical-platform count --database ./build-current-final/clinical.duckdb --kind diagnosis --value 44054006
-{"count": 382}
-
-$ .venv312/bin/python -m unittest discover -s tests -v
-test_drug_name_normalization (test_pipeline.DomainTests.test_drug_name_normalization) ... ok
-test_aggregate_below_threshold_is_suppressed (test_pipeline.PipelineTests.test_aggregate_below_threshold_is_suppressed) ... ok
-test_bad_input_rows_are_audited_without_identifiers (test_pipeline.PipelineTests.test_bad_input_rows_are_audited_without_identifiers) ... ok
-test_research_answer_and_date_shift_invariance (test_pipeline.PipelineTests.test_research_answer_and_date_shift_invariance) ... ok
-
-----------------------------------------------------------------------
-Ran 4 tests in 0.249s
-
-OK
-```
+The fresh CLI output and test transcript are in [DEMO.md](DEMO.md). The synthetic tests cover unknown patients, invalid dates, incompatible and missing units, duplicate rows, impossible intervals, conversion overflow, and a count below the privacy threshold.
 
 ## AI use
 
-Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. `AI_LOG.md` records the AI use and final verification.
+Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. The AI log and final verification are recorded in [AI_LOG.md](AI_LOG.md).
