@@ -1,29 +1,21 @@
 # Mini Clinical Data Platform
 
-## Design
+## Design and research answer
 
-The CLI delegates to one application pipeline. Domain rules stay separate from the DuckDB adapter, which uses set-based SQL to ingest the four CSV files. The output database stores only surrogate patient IDs and shifted dates; names, addresses, source IDs, and other direct identifiers remain in temporary staging tables and are not written to outputs.
-
-The query follows the brief: SNOMED `44054006` at any date, earliest metformin start, age at least 18 on that date, and LOINC `4548-4` greater than 5.7% on a later calendar date. A per-run patient-specific date offset is applied across every retained date. For patients with metformin, the chosen shift preserves their age-eligibility result at the 18-year boundary. The pipeline then compares exact cohort membership before and after shifting and fails if it changes.
+A small Python CLI delegates to an application pipeline; domain rules stay separate from the DuckDB adapter. DuckDB performs set-based processing of the four CSV files. The query counts patients with SNOMED `44054006` on any date, metformin on the earliest medication start date, age 18 or older on that date, and HbA1c LOINC `4548-4` above 5.7% on a later calendar date.
 
 ## One feature of our own: date-shift invariance gate
 
-The challenge's requirement to shift patient dates while preserving the research result inspired an automated invariance gate. The pipeline runs the cohort query against the validated unshifted staging data and again against the shifted, pseudonymized tables. It stops before publishing outputs if the exact eligible patient sets differ. This catches membership changes even when offsetting changes would leave the aggregate counts equal.
+The brief's date-shifting bonus inspired a gate that compares exact eligible patient sets before and after shifting. It stops publication if membership changes, even when the aggregate answer would remain the same.
 
-## Data handling and limits
+## Data handling, limits, and omissions
 
-Invalid dates, unknown patient references, missing required codes, duplicate rows, and incompatible units each receive an `audit.csv` entry with the reason and a per-run opaque record reference. Raw row numbers and patient IDs are not exported. `summary.json` reports totals by reason. Blank optional dates become null. Blank observation units inherit the most common unit for that LOINC code. HbA1c is fixed to `%`; other incompatible units are rejected. Medication names retain ingredient combinations while strengths and dosage forms are removed. Brand-only labels observed in the supplied dataset have explicit ingredient aliases; unknown brand-only labels are not guessed.
+The database stores surrogate patient IDs and shifted dates; names, addresses, source IDs, and raw row numbers are not exported. Every rejected or removed row gets an `audit.csv` reason and per-run opaque reference; `summary.json` reports reason totals. The pipeline handles duplicates, invalid dates, unknown patients, incompatible units, missing values, and impossible intervals. Medication ingredient combinations and observed brand-only labels are normalized without guessing unknown brand mappings.
 
-Aggregate queries suppress counts below 10. This does not prevent differencing across repeated overlapping queries; a production API should track query history and deny risky combinations or use a privacy budget.
+Pseudonyms are stable across records and tables within a run. A fresh in-memory key prevents linking IDs between runs. Counts below 10 are suppressed. Repeated overlapping queries can still reveal people; query-history controls and a privacy budget were left out because the brief asks only for an explanation of this risk. Broader medication vocabularies would need a terminology source.
 
-Patient pseudonyms are stable across records and tables within a run. A fresh key is discarded after each run, so separate runs cannot be linked by patient ID.
+On the supplied synthetic data, the pipeline returned **66** and verified date-shift invariance. It retained 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The audit recorded 94 duplicate medications, 9,041 duplicate observations, 14,640 incompatible-unit observations, and 70 invalid medication intervals.
 
-The supplied synthetic dataset completed successfully: 3,539 patients, 35,874 conditions, 371,210 medication rows, and 1,480,409 observations. After validation and deduplication, the output contains 3,539 patients, 35,874 conditions, 371,046 medications, and 1,456,728 observations. The query returned **66**. The audit records 94 duplicate medications, 9,041 duplicate observations, 14,640 incompatible-unit observations, and 70 medication intervals whose stop date precedes their start date. The date-shift invariant passed.
+## Demo and AI use
 
-## Demo
-
-The fresh CLI output and test transcript are in [DEMO.md](DEMO.md). The synthetic tests cover unknown patients, invalid dates, incompatible and missing units, duplicate rows, impossible intervals, conversion overflow, and a count below the privacy threshold.
-
-## AI use
-
-Codex helped translate the brief into the implementation and documentation. Its first plan treated the nine phases as separate builds; that was revised to one small layered package. The AI log and final verification are recorded in [AI_LOG.md](AI_LOG.md).
+Captured CLI and test output is in [DEMO.md](DEMO.md). [AI_LOG.md](AI_LOG.md) records how Codex was used, what it got wrong, and what changed.
