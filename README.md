@@ -1,6 +1,6 @@
 # Clinical Data Platform
 
-A small Python and DuckDB pipeline for the Dumroo clinical-data challenge. The code uses DuckDB SQL for bulk CSV processing; Python handles orchestration, stable pseudonyms, output files, and the CLI.
+A small Python and DuckDB pipeline for the Dumroo clinical-data challenge. The code uses DuckDB SQL for bulk CSV processing; Python handles orchestration, per-run keyed pseudonyms, output files, and the CLI.
 
 The source data is the synthetic Synthea Coherent Data Set from MITRE, licensed CC BY 4.0. It is not included in this repository.
 
@@ -41,6 +41,7 @@ python -m unittest discover -s tests -v
 - Equivalent enzyme units `[iU]/L` and `U/L` are unified. The `10834-0` values in `g/dL` are converted to `g/L`. For LOINC `33914-3`, `mL/min` and `mL/min/{1.73_m2}` have different clinical meaning, so the minority unit is audited and excluded rather than guessed into the indexed scale.
 - Drug descriptions are lowercased, common metformin brands are mapped to `metformin`, and trailing strengths are removed where recognizable. Other brand-to-generic mappings are not inferred without a drug terminology file.
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
+- Patient IDs are HMAC-derived with a fresh in-memory key for each run. The key is discarded when ingestion finishes, so IDs are intentionally not stable across separate runs.
 - The threshold blocks single small-count queries, but repeated overlapping queries can still reveal a person. A production service should track query history and reject differencing or overlapping cohort requests; for broader release, add a privacy budget and noisy aggregates.
 
 ## Architecture

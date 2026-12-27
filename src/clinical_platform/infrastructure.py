@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 from pathlib import Path
 
 import duckdb
@@ -111,8 +114,7 @@ class DuckDBStore:
         self._audit("patients.csv", "duplicate_rank > 1", "duplicate_patient_id", "patient_ranked")
         self.connection.execute("""
             CREATE TEMP TABLE patient_base AS
-            SELECT 'P' || lpad(row_number() OVER (ORDER BY source_id)::VARCHAR, 8, '0') AS patient_id,
-                   source_id, birth_date, death_date
+            SELECT source_id, birth_date, death_date
             FROM patient_ranked WHERE duplicate_rank = 1
         """)
         self.connection.execute("""
@@ -122,11 +124,20 @@ class DuckDBStore:
             )
         """)
         rows = self.connection.execute(
-            "SELECT source_id, patient_id, birth_date, death_date FROM patient_base ORDER BY patient_id"
+            "SELECT source_id, birth_date, death_date FROM patient_base"
         ).fetchall()
+        pseudonym_key = secrets.token_bytes(32)
+        patient_records = []
+        for source_id, birth, death in rows:
+            patient_id = "P" + hmac.new(
+                pseudonym_key, source_id.encode("utf-8"), hashlib.sha256
+            ).hexdigest()
+            patient_records.append(
+                (source_id, patient_id, birth, death, patient_shift_days(patient_id))
+            )
         self.connection.executemany(
             "INSERT INTO patient_map VALUES (?, ?, ?, ?, ?)",
-            [(source_id, pid, birth, death, patient_shift_days(pid)) for source_id, pid, birth, death in rows],
+            patient_records,
         )
         self.connection.execute("""
             CREATE TABLE patients AS
