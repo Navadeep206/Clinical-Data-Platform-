@@ -35,6 +35,11 @@ def _fixture(folder: Path) -> None:
     observations.append(["2020-02-01", "synthetic-0", "4548-4", "HbA1c", "8.0", "mg/dL"])
     observations.append(["2020-02-01", "synthetic-0", "unitless-test", "Test", "2.0", ""])
     observations.append(["2020-02-02", "synthetic-0", "10834-0", "Extreme", "1e308", "g/dL"])
+    observations.append(["2020-03-01", "synthetic-0", "unit-skew", "Test", "1", "alpha-unit"])
+    observations.extend([
+        ["2020-03-01", "synthetic-1", "unit-skew", "Test", "2", "zeta-unit"],
+        ["2020-03-01", "synthetic-1", "unit-skew", "Test", "2", "zeta-unit"],
+    ])
     for index in range(9):
         conditions.append(["2021-01-01", "", f"synthetic-{index}", "SMALL-GROUP", "Small cohort"])
 
@@ -58,6 +63,12 @@ class PipelineTests(unittest.TestCase):
             self.assertTrue(summary["date_shift_invariance_verified"])
             with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
                 self.assertIsInstance(store._research_patient_ids(True), set)
+                self.assertEqual(
+                    store.connection.execute(
+                        "SELECT DISTINCT unit FROM observations WHERE code = 'unit-skew'"
+                    ).fetchall(),
+                    [("alpha-unit",)],
+                )
             self.assertEqual(summary["audit_rows_by_reason"]["unknown_patient"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["missing_or_invalid_date"], 1)
             self.assertEqual(summary["audit_rows_by_reason"]["inconsistent_unit"], 1)

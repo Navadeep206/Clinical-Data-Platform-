@@ -310,11 +310,15 @@ class DuckDBStore:
         """)
         self.connection.execute(f"""
             CREATE TEMP TABLE observation_units AS
-            WITH ranked_units AS (
+            WITH unit_observations AS (
+                SELECT DISTINCT s.source_id, s.code, s.start_date, s.value_text,
+                                s.numeric_value, s.unit
+                FROM observations_normalized s JOIN patient_map p USING (source_id)
+                WHERE s.code IS NOT NULL AND s.unit IS NOT NULL AND s.start_date IS NOT NULL
+            ), ranked_units AS (
                 SELECT code, unit, count(*) AS frequency,
                        row_number() OVER (PARTITION BY code ORDER BY count(*) DESC, unit) AS rank
-                FROM observations_normalized s JOIN patient_map p USING (source_id)
-                WHERE code IS NOT NULL AND unit IS NOT NULL AND start_date IS NOT NULL
+                FROM unit_observations
                 GROUP BY code, unit
             ), canonical_units AS (
                 SELECT code,
