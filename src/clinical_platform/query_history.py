@@ -13,16 +13,29 @@ from clinical_platform.domain import PrivacySuppressed
 
 
 class QueryHistory:
-    """Store keyed patient tokens and reject queries with small set differences."""
+    """Store keyed patient tokens and reject queries with small set differences.
 
-    def __init__(self, path: Path, key: bytes, threshold: int = 10):
+    The membership-row ceiling bounds on-disk growth. Once reached, new distinct
+    cohorts fail closed so old query history is never discarded to make room.
+    """
+
+    def __init__(
+        self,
+        path: Path,
+        key: bytes,
+        threshold: int = 10,
+        max_history_members: int = 2_000_000,
+    ):
         if len(key) < 32:
             raise ValueError("Query-history key must contain at least 32 bytes.")
         if threshold < 2:
             raise ValueError("Query-history threshold must be at least 2.")
+        if max_history_members < threshold:
+            raise ValueError("Query-history storage limit must be at least the threshold.")
         self.path = path
         self.key = key
         self.threshold = threshold
+        self.max_history_members = max_history_members
 
     def record_or_reject(self, patient_ids: Iterable[str]) -> None:
         tokens = sorted({
@@ -86,7 +99,18 @@ class QueryHistory:
                             "Query suppressed because its overlap with a prior result "
                             f"would expose a group smaller than {self.threshold}."
                         )
-                if not any(prior_id == query_id for prior_id, _ in prior_queries):
+                is_new_query = not any(
+                    prior_id == query_id for prior_id, _ in prior_queries
+                )
+                if is_new_query:
+                    saved_members = connection.execute(
+                        "SELECT count(*) FROM query_members"
+                    ).fetchone()[0]
+                    if saved_members + len(tokens) > self.max_history_members:
+                        raise PrivacySuppressed(
+                            "Query suppressed because the protected query history has "
+                            "reached its storage limit. Existing history was retained."
+                        )
                     connection.execute(
                         "INSERT INTO query_sets VALUES (?, ?)",
                         [query_id, len(tokens)],

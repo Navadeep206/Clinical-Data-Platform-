@@ -52,7 +52,7 @@ The lookup prints only the source filename and row number. It requires the origi
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
 - Patient IDs and audit references are HMAC-derived with a private output key. The hidden key file must be retained for stable identifiers across rebuilds and protected from anyone who should not be able to correlate records.
 - Observation values that are not finite numbers, including values that overflow during unit conversion, are discarded and counted in the audit; free text is not persisted.
-- Counts below 10 are suppressed. The CLI also stores keyed patient-membership tokens in a private local query-history database and rejects a result when it differs from a prior result by 1–9 patients. Identical and disjoint cohorts remain usable. This is a pairwise differencing guard, not a full privacy budget: combinations of three or more queries can still disclose information.
+- Counts below 10 are suppressed. The CLI also stores keyed patient-membership tokens in a private local query-history database and rejects a result when it differs from a prior result by 1–9 patients. Identical and disjoint cohorts remain usable. The database is capped at 2,000,000 stored membership rows; once full, new distinct cohorts fail closed and prior history is retained. This is a pairwise differencing guard, not a full privacy budget: combinations of three or more queries can still disclose information.
 
 ## Architecture
 
