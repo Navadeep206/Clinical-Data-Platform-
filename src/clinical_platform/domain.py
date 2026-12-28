@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import re
 
-DIABETES_CODE = "44054006"
 HBA1C_CODE = "4548-4"
 HBA1C_UNIT = "%"
 UNIT_CONVERSION = ("10834-0", "g/dL", "g/L", 10.0)

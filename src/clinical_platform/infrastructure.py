@@ -269,44 +269,41 @@ class DuckDBStore:
         code_col = self._column(table, "CODE", "LOINC", "RxNorm")
         value_col = self._column(table, "DESCRIPTION", "VALUE") if table != "observations" else self._column(table, "VALUE")
         date_col = self._column(table, date_column)
-        stop_expr = "NULL::DATE"
-        stop_source_expr = "NULL::VARCHAR"
+        stage_columns = [
+            "source_row",
+            f"{_text('r', patient_col)} AS source_id",
+            f"{_text('r', code_col)} AS code",
+            f"{_date('r', date_col)} AS start_date",
+        ]
         if with_stop:
             stop_col = self._column(table, "STOP", "END")
-            stop_expr = _date("r", stop_col)
-            stop_source_expr = _text("r", stop_col)
+            stage_columns.extend((
+                f"{_date('r', stop_col)} AS stop_date",
+                f"{_text('r', stop_col)} AS stop_source",
+            ))
         if table == "observations":
             unit_col = self._column(table, "UNITS", "UNIT")
-            unit_expr = _text("r", unit_col)
-            description_expr = "NULL::VARCHAR"
-        else:
-            unit_expr = "NULL::VARCHAR"
-            description_expr = _text("r", value_col) if table == "medications" else "NULL::VARCHAR"
-        source_value_expr = _text("r", value_col) if table == "observations" else "NULL::VARCHAR"
-        numeric_expr = f"TRY_CAST({source_value_expr} AS DOUBLE)"
-        safe_value_expr = f"CASE WHEN isfinite({numeric_expr}) THEN CAST({numeric_expr} AS VARCHAR) END"
-        finite_numeric_expr = f"CASE WHEN isfinite({numeric_expr}) THEN {numeric_expr} END"
+            source_value_expr = _text("r", value_col)
+            numeric_expr = f"TRY_CAST({source_value_expr} AS DOUBLE)"
+            stage_columns.extend((
+                f"{_text('r', unit_col)} AS unit",
+                f"{source_value_expr} AS source_value",
+                f"CASE WHEN isfinite({numeric_expr}) THEN CAST({numeric_expr} AS VARCHAR) END AS value_text",
+                f"CASE WHEN isfinite({numeric_expr}) THEN {numeric_expr} END AS numeric_value",
+            ))
+        elif table == "medications":
+            stage_columns.append(f"{_text('r', value_col)} AS description")
         self.connection.execute(f"""
             CREATE TEMP TABLE {table}_stage AS
-            SELECT source_row, {_text('r', patient_col)} AS source_id,
-                   {_text('r', code_col)} AS code,
-                   {_date('r', date_col)} AS start_date,
-                   {stop_expr} AS stop_date,
-                   {stop_source_expr} AS stop_source,
-                   {description_expr} AS description,
-                   {unit_expr} AS unit,
-                   {source_value_expr} AS source_value,
-                   {safe_value_expr if table == 'observations' else 'NULL::VARCHAR'} AS value_text,
-                   {finite_numeric_expr if table == 'observations' else 'NULL::DOUBLE'} AS numeric_value
+            SELECT {', '.join(stage_columns)}
             FROM raw_{table} r
         """)
 
-    def _audit_child_basics(self, table: str, source_file: str, require_date: bool = True) -> None:
+    def _audit_child_basics(self, table: str, source_file: str) -> None:
         self._audit(source_file, "source_id IS NULL", "missing_patient_reference", f"{table}_stage")
         self._audit(source_file, "source_id IS NOT NULL AND source_id NOT IN (SELECT source_id FROM patient_map)", "unknown_patient", f"{table}_stage")
         self._audit(source_file, "code IS NULL", "missing_code", f"{table}_stage")
-        if require_date:
-            self._audit(source_file, "start_date IS NULL", "missing_or_invalid_date", f"{table}_stage")
+        self._audit(source_file, "start_date IS NULL", "missing_or_invalid_date", f"{table}_stage")
 
     def _build_conditions(self) -> None:
         self._child_stage("conditions", "START", with_stop=True)
