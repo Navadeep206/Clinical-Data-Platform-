@@ -42,9 +42,10 @@ test_pseudonym_key_permissions_are_repaired_and_symlinks_rejected (test_pipeline
 test_research_answer_and_date_shift_invariance (test_pipeline.PipelineTests.test_research_answer_and_date_shift_invariance) ... ok
 test_unknown_patient_reference_is_rejected_and_audited (test_pipeline.PipelineTests.test_unknown_patient_reference_is_rejected_and_audited) ... ok
 test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets (test_pipeline.QueryHistoryTests.test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets) ... ok
+test_storage_cap_fails_closed_and_preserves_saved_history (test_pipeline.QueryHistoryTests.test_storage_cap_fails_closed_and_preserves_saved_history) ... ok
 
 ----------------------------------------------------------------------
-Ran 18 tests in 5.023s
+Ran 19 tests in 5.220s
 
 OK
 ```

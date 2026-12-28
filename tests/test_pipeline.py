@@ -140,6 +140,23 @@ class QueryHistoryTests(unittest.TestCase):
             with self.assertRaisesRegex(PrivacySuppressed, "overlap"):
                 history.record_or_reject(original | {"patient-extra"})
 
+    def test_storage_cap_fails_closed_and_preserves_saved_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            history = QueryHistory(
+                Path(temporary) / "history.sqlite",
+                b"k" * 32,
+                max_history_members=20,
+            )
+            original = {f"patient-{index}" for index in range(10)}
+            history.record_or_reject(original)
+            history.record_or_reject(original)  # Repeats do not consume storage.
+
+            with self.assertRaisesRegex(PrivacySuppressed, "storage limit"):
+                history.record_or_reject({f"other-{index}" for index in range(11)})
+
+            # A rejected insertion leaves the existing cohort available in history.
+            history.record_or_reject(original)
+
 
 class MedicationCatalogTests(unittest.TestCase):
     def test_loads_provenance_tagged_aliases_for_unseen_brands(self) -> None:
