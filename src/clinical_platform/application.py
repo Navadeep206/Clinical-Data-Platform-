@@ -127,10 +127,13 @@ def locate_audit_record(output_dir: Path, data_dir: Path, record_ref: str) -> tu
             "WITH ORDINALITY",
             [str(path)],
         )
+        audit_hmac_base = hmac.new(key, b"audit:", hashlib.sha256)
         while batch := rows.fetchmany(8192):
             for (source_row,) in batch:
                 token = f"{source_file}\0{source_row}".encode("utf-8")
-                candidate = hmac.new(key, b"audit:" + token, hashlib.sha256).hexdigest()
+                audit_hmac = audit_hmac_base.copy()
+                audit_hmac.update(token)
+                candidate = audit_hmac.hexdigest()
                 if hmac.compare_digest(candidate, record_ref):
                     return source_file, source_row
     finally:

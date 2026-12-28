@@ -131,6 +131,7 @@ class DuckDBQueryService:
         events = self.connection.execute(
             "SELECT source_file, source_row, reason FROM audit_events"
         )
+        audit_hmac_base = hmac.new(self._audit_key, b"audit:", hashlib.sha256)
         with tempfile.TemporaryDirectory(prefix=".audit-sort-", dir=path.parent) as temp_dir:
             run_paths = []
             run_number = 0
@@ -138,9 +139,9 @@ class DuckDBQueryService:
                 export_rows = []
                 for source_file, source_row, reason in batch:
                     token = f"{source_file}\0{source_row}".encode("utf-8")
-                    record_ref = hmac.new(
-                        self._audit_key, b"audit:" + token, hashlib.sha256
-                    ).hexdigest()
+                    audit_hmac = audit_hmac_base.copy()
+                    audit_hmac.update(token)
+                    record_ref = audit_hmac.hexdigest()
                     export_rows.append((source_file, record_ref, reason))
                 export_rows.sort()
                 run_path = Path(temp_dir) / f"run-{run_number:05d}.csv"

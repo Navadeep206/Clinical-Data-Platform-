@@ -185,12 +185,15 @@ class DuckDBStore:
         rows.execute(
             "SELECT source_id, birth_date, death_date FROM patient_base ORDER BY source_id"
         )
+        patient_hmac_base = hmac.new(
+            self._pseudonym_key, b"patient:", hashlib.sha256
+        )
         while batch := rows.fetchmany(8192):
             patient_records = []
             for source_id, birth, death in batch:
-                patient_id = "P" + hmac.new(
-                    self._pseudonym_key, b"patient:" + source_id.encode("utf-8"), hashlib.sha256
-                ).hexdigest()
+                patient_hmac = patient_hmac_base.copy()
+                patient_hmac.update(source_id.encode("utf-8"))
+                patient_id = "P" + patient_hmac.hexdigest()
                 patient_records.append(
                     (source_id, patient_id, birth, death, patient_shift_days(patient_id))
                 )
@@ -433,13 +436,6 @@ class DuckDBStore:
             FROM observations_stage s LEFT JOIN unit_alias a ON s.unit = a.source_unit
         """)
         self.connection.execute(f"""
-            INSERT INTO audit
-            SELECT 'observations.csv', source_row, 'unit_conversion_overflow'
-            FROM observations_normalized
-            WHERE code = {_literal(conversion_code)} AND unit = {_literal(source_unit)}
-              AND numeric_value IS NOT NULL AND NOT isfinite(numeric_value * {factor})
-        """)
-        self.connection.execute(f"""
             CREATE TEMP TABLE unit_frequencies AS
             WITH unit_observations AS (
                 SELECT DISTINCT s.source_id, s.code, s.start_date, s.value_text,
@@ -483,27 +479,48 @@ class DuckDBStore:
             )
             SELECT DISTINCT code, unit FROM canonical_units
         """)
-        self.connection.execute("""
-            INSERT INTO audit
-            SELECT 'observations.csv', s.source_row, 'ambiguous_canonical_unit'
-            FROM observations_normalized s JOIN ambiguous_unit_codes a USING (code)
-            WHERE s.start_date IS NOT NULL AND s.numeric_value IS NOT NULL AND s.unit IS NOT NULL
-        """)
         self.connection.execute(f"""
             INSERT INTO audit
-            SELECT 'observations.csv', s.source_row, 'inconsistent_unit'
+            SELECT 'observations.csv', s.source_row,
+                   CASE
+                     WHEN s.code = {_literal(conversion_code)}
+                          AND s.unit = {_literal(source_unit)}
+                          AND s.numeric_value IS NOT NULL
+                          AND NOT isfinite(s.numeric_value * {factor})
+                       THEN 'unit_conversion_overflow'
+                     WHEN a.code IS NOT NULL
+                          AND s.start_date IS NOT NULL
+                          AND s.numeric_value IS NOT NULL AND s.unit IS NOT NULL
+                       THEN 'ambiguous_canonical_unit'
+                     WHEN s.code IS NOT NULL AND s.start_date IS NOT NULL
+                          AND s.numeric_value IS NOT NULL AND s.unit IS NOT NULL
+                          AND u.unit IS NOT NULL AND s.unit <> u.unit
+                          AND NOT (s.code = {_literal(conversion_code)}
+                                   AND s.unit = {_literal(source_unit)}
+                                   AND u.unit = {_literal(target_unit)})
+                       THEN 'inconsistent_unit'
+                     WHEN s.code IS NOT NULL AND s.start_date IS NOT NULL
+                          AND s.numeric_value IS NOT NULL
+                          AND s.unit IS NULL AND u.unit IS NULL
+                       THEN 'numeric_value_missing_unit'
+                   END
             FROM observations_normalized s LEFT JOIN observation_units u USING (code)
-            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
-              AND s.numeric_value IS NOT NULL
-              AND s.unit IS NOT NULL AND u.unit IS NOT NULL AND s.unit <> u.unit
-              AND NOT (s.code = {_literal(conversion_code)} AND s.unit = {_literal(source_unit)} AND u.unit = {_literal(target_unit)})
-        """)
-        self.connection.execute("""
-            INSERT INTO audit
-            SELECT 'observations.csv', s.source_row, 'numeric_value_missing_unit'
-            FROM observations_normalized s LEFT JOIN observation_units u USING (code)
-            WHERE s.code IS NOT NULL AND s.start_date IS NOT NULL
-              AND s.numeric_value IS NOT NULL AND s.unit IS NULL AND u.unit IS NULL
+            LEFT JOIN ambiguous_unit_codes a USING (code)
+            WHERE (s.code = {_literal(conversion_code)}
+                   AND s.unit = {_literal(source_unit)}
+                   AND s.numeric_value IS NOT NULL
+                   AND NOT isfinite(s.numeric_value * {factor}))
+               OR (a.code IS NOT NULL AND s.start_date IS NOT NULL
+                   AND s.numeric_value IS NOT NULL AND s.unit IS NOT NULL)
+               OR (s.code IS NOT NULL AND s.start_date IS NOT NULL
+                   AND s.numeric_value IS NOT NULL AND s.unit IS NOT NULL
+                   AND u.unit IS NOT NULL AND s.unit <> u.unit
+                   AND NOT (s.code = {_literal(conversion_code)}
+                            AND s.unit = {_literal(source_unit)}
+                            AND u.unit = {_literal(target_unit)}))
+               OR (s.code IS NOT NULL AND s.start_date IS NOT NULL
+                   AND s.numeric_value IS NOT NULL
+                   AND s.unit IS NULL AND u.unit IS NULL)
         """)
         self.connection.execute(f"""
             CREATE TEMP TABLE observation_ranked AS
