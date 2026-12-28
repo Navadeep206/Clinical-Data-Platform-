@@ -33,6 +33,7 @@ CSV fields are loaded as text first. Dates accept date or timestamp text and are
 - A blank unit inherits a canonical unit when one exists. A numeric row with no unit and no canonical unit is audited. Blank observation values are audited as `missing_observation_value`; nonnumeric finite text and non-finite numeric values have distinct reasons. These rows are excluded before deduplication and canonical-unit voting.
 - LOINC `33914-3` has two clinically different source units, `mL/min/{1.73_m2}` and `mL/min`. The majority unit is selected as canonical; rows in the other scale are audited and excluded rather than converted.
 - Medication descriptions are reduced to ingredient names by removing strengths, dosage forms, and bracketed brand suffixes. Brand-only labels observed in this supplied dataset have explicit ingredient aliases. Unknown brand-only labels are retained without a guessed ingredient mapping; broader production use requires a terminology source.
+- An optional `medication_aliases.csv` in the input folder can supply exact-label mappings using `source_label`, `ingredient_names`, `terminology_source`, and `terminology_version` columns. Every mapping requires provenance; conflicting mappings are rejected. This lets a team add labels from its licensed or otherwise authoritative terminology release without network lookups during ingestion.
 
 ## Observed profile
 
@@ -59,3 +60,5 @@ Nonnumeric and non-finite observation values are excluded from the persisted tab
 ## Persistence boundary
 
 Source patient IDs are used only in temporary staging and joins. Permanent tables and generated outputs use keyed surrogate patient IDs and shifted dates; direct identifiers and source IDs are not persisted. The private `.clinical-platform.key` is generated once per output directory with owner-only permissions so pseudonyms remain stable across rebuilds. Existing loose POSIX permissions are repaired to owner-only; symlinked keys and keys owned by another user are rejected. Preserve source data, generated database/audit outputs, and the key outside version control.
+
+Counts below 10 are suppressed. The CLI also keeps a private SQLite history containing only HMAC-derived patient membership tokens and rejects a query if either side of its pairwise difference with a prior query contains 1–9 patients. Identical and disjoint cohorts remain usable. The guard does not provide a formal privacy budget or eliminate higher-order combinations, so the history and key must remain private.

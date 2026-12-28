@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -67,7 +68,7 @@ def main() -> int:
     except PrivacySuppressed:
         print("SUPPRESSED (<10)")
         return 2
-    except (OSError, ValueError, duckdb.Error) as error:
+    except (OSError, ValueError, sqlite3.Error, duckdb.Error) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
     print(json.dumps({"count": result}))

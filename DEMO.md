@@ -3,22 +3,35 @@
 Captured from the supplied synthetic dataset using the project virtual environment.
 
 ```console
-$ .venv312/bin/clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-optimized-final3
+$ .venv312/bin/clinical-platform run --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-score-final4
 Research answer: 66
-Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-optimized-final3
+Outputs: /Users/navadeepguduru/Documents/Codex/2026-12-27/ou/outputs/clinical-data-platform/build-score-final4
 
-$ .venv312/bin/clinical-platform count --database ./build-optimized-final3/clinical.duckdb --kind diagnosis --value 44054006
+$ .venv312/bin/python scripts/verify_research_answer.py --data-dir ./data/coherent-clinical-data-csv --summary ./build-score-final4/summary.json
+Independent source-CSV answer: 66
+Pinned supplied-snapshot reference: 66
+Pipeline summary answer: 66
+PASS: independent source-CSV answer matches the pipeline
+
+$ .venv312/bin/clinical-platform count --database ./build-score-final4/clinical.duckdb --kind diagnosis --value 44054006
 {"count": 382}
+$ .venv312/bin/clinical-platform count --database ./build-score-final4/clinical.duckdb --kind diagnosis --value 44054006
+{"count": 382}
+$ .venv312/bin/clinical-platform count --database ./build-score-final4/clinical.duckdb --kind drug --value metformin
+{"count": 215}
 
-$ .venv312/bin/clinical-platform audit locate --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-optimized-final3 --record-ref 029be8ef81f8c98a7784478da8b83bc527f271564616870e286f542257d7c695
-{"source_file": "medications.csv", "source_row": 255688}
+$ .venv312/bin/clinical-platform audit locate --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-score-final4 --record-ref 00064afd4a679e8565c7e844f8b9d9ffd66cba2f8278081a217722db8959fe80
+{"source_file": "medications.csv", "source_row": 178914}
 
 $ .venv312/bin/python -m unittest discover -s tests -v
 test_drug_name_normalization (test_pipeline.DomainTests.test_drug_name_normalization) ... ok
+test_loads_provenance_tagged_aliases_for_unseen_brands (test_pipeline.MedicationCatalogTests.test_loads_provenance_tagged_aliases_for_unseen_brands) ... ok
+test_pipeline_uses_alias_catalog_for_an_unseen_label (test_pipeline.MedicationCatalogTests.test_pipeline_uses_alias_catalog_for_an_unseen_label) ... ok
 test_aggregate_below_threshold_is_suppressed (test_pipeline.PipelineTests.test_aggregate_below_threshold_is_suppressed) ... ok
 test_audit_export_merges_sorted_chunks (test_pipeline.PipelineTests.test_audit_export_merges_sorted_chunks) ... ok
 test_audit_locator_uses_csv_parser_rows_when_blank_lines_exist (test_pipeline.PipelineTests.test_audit_locator_uses_csv_parser_rows_when_blank_lines_exist) ... ok
 test_bad_input_rows_are_audited_without_identifiers (test_pipeline.PipelineTests.test_bad_input_rows_are_audited_without_identifiers) ... ok
+test_cli_count_records_history_and_allows_same_cohort_again (test_pipeline.PipelineTests.test_cli_count_records_history_and_allows_same_cohort_again) ... ok
 test_count_trims_values_and_audit_export_order_is_opaque (test_pipeline.PipelineTests.test_count_trims_values_and_audit_export_order_is_opaque) ... ok
 test_incompatible_observation_unit_is_rejected_and_audited (test_pipeline.PipelineTests.test_incompatible_observation_unit_is_rejected_and_audited) ... ok
 test_invalid_medication_date_is_rejected_and_audited (test_pipeline.PipelineTests.test_invalid_medication_date_is_rejected_and_audited) ... ok
@@ -28,9 +41,10 @@ test_patient_pseudonyms_and_audit_refs_are_stable_across_rebuilds (test_pipeline
 test_pseudonym_key_permissions_are_repaired_and_symlinks_rejected (test_pipeline.PipelineTests.test_pseudonym_key_permissions_are_repaired_and_symlinks_rejected) ... ok
 test_research_answer_and_date_shift_invariance (test_pipeline.PipelineTests.test_research_answer_and_date_shift_invariance) ... ok
 test_unknown_patient_reference_is_rejected_and_audited (test_pipeline.PipelineTests.test_unknown_patient_reference_is_rejected_and_audited) ... ok
+test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets (test_pipeline.QueryHistoryTests.test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets) ... ok
 
 ----------------------------------------------------------------------
-Ran 14 tests in 5.109s
+Ran 18 tests in 5.023s
 
 OK
 ```

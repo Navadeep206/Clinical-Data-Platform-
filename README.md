@@ -52,11 +52,11 @@ The lookup prints only the source filename and row number. It requires the origi
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
 - Patient IDs and audit references are HMAC-derived with a private output key. The hidden key file must be retained for stable identifiers across rebuilds and protected from anyone who should not be able to correlate records.
 - Observation values that are not finite numbers, including values that overflow during unit conversion, are discarded and counted in the audit; free text is not persisted.
-- The threshold blocks single small-count queries, but repeated overlapping queries can still reveal a person. A production service should track query history and reject differencing or overlapping cohort requests; for broader release, add a privacy budget and noisy aggregates.
+- Counts below 10 are suppressed. The CLI also stores keyed patient-membership tokens in a private local query-history database and rejects a result when it differs from a prior result by 1–9 patients. Identical and disjoint cohorts remain usable. This is a pairwise differencing guard, not a full privacy budget: combinations of three or more queries can still disclose information.
 
 ## Architecture
 
-`cli.py` is the interface, `application.py` orchestrates use cases, `domain.py` contains pure normalization and date-shift rules, `infrastructure.py` handles DuckDB ingestion, and `queries.py` owns aggregate queries and reports. See [ARCHITECTURE.md](ARCHITECTURE.md) for module boundaries and dependency rules.
+`cli.py` is the interface, `application.py` orchestrates use cases, `domain.py` contains shared unit/date rules, and `medication_terms.py` contains medication-label rules plus explicit aliases. Add an optional provenance-tagged `medication_aliases.csv` to the input folder to map additional exact labels. Unknown brands are not assigned ingredients without an authoritative mapping. `infrastructure.py` coordinates focused table builders in `ingestion/`; `queries.py` owns aggregate queries and reports; and `query_history.py` applies the CLI's pairwise differencing guard. See [DATA_CONTRACT.md](DATA_CONTRACT.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for details.
 
 ## AI log
 

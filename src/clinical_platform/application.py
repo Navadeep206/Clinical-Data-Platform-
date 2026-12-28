@@ -16,7 +16,9 @@ from typing import BinaryIO
 
 import duckdb
 
+from clinical_platform.domain import PrivacySuppressed
 from clinical_platform.infrastructure import FILES, DuckDBStore
+from clinical_platform.query_history import QueryHistory
 
 
 def _acquire_output_lock(output_dir: Path) -> BinaryIO:
@@ -194,7 +196,22 @@ def run_pipeline(data_dir: Path, output_dir: Path) -> dict:
 def count_aggregate(database: Path, kind: str, value: str, threshold: float | None = None) -> int:
     """Run one privacy-thresholded aggregate query against a completed database."""
     database = database.expanduser().resolve()
-    if not (database.parent / "summary.json").is_file():
-        raise FileNotFoundError(f"Output set is not marked complete: {database.parent}")
-    with DuckDBStore(database, read_only=True) as store:
-        return store.queries.safe_count(kind, value, threshold)
+    output_dir = database.parent
+    if not (output_dir / "summary.json").is_file():
+        raise FileNotFoundError(f"Output set is not marked complete: {output_dir}")
+    lock_file = _acquire_output_lock(output_dir)
+    try:
+        key_path = output_dir / ".clinical-platform.key"
+        if not key_path.is_file():
+            raise FileNotFoundError(f"Private pseudonym key not found: {key_path}")
+        key = _load_or_create_pseudonym_key(key_path)
+        with DuckDBStore(database, read_only=True) as store:
+            patient_ids = store.queries.matching_patient_ids(kind, value, threshold)
+        if len(patient_ids) < 10:
+            raise PrivacySuppressed("Count suppressed because it is below 10.")
+        QueryHistory(
+            output_dir / ".clinical-platform-query-history.sqlite", key
+        ).record_or_reject(patient_ids)
+        return len(patient_ids)
+    finally:
+        _release_output_lock(lock_file)

@@ -11,12 +11,17 @@ import duckdb
 
 from clinical_platform.application import (
     _load_or_create_pseudonym_key,
+    count_aggregate,
     locate_audit_record,
     run_pipeline,
 )
-from clinical_platform.domain import PrivacySuppressed, normalize_drug_name
+from clinical_platform.domain import PrivacySuppressed
 from clinical_platform.infrastructure import DuckDBStore
+from clinical_platform.ingestion.medications import MedicationIngestor
+from clinical_platform.medication_terms import normalize_drug_name
+from clinical_platform.query_history import QueryHistory
 from clinical_platform.queries import DuckDBQueryService
+from scripts.verify_research_answer import independent_answer
 
 
 def _write_csv(path: Path, header: list[str], rows: list[list[str]]) -> None:
@@ -114,6 +119,66 @@ class DomainTests(unittest.TestCase):
         for source, expected in examples.items():
             with self.subTest(source=source):
                 self.assertEqual(normalize_drug_name(source), expected)
+        self.assertEqual(
+            normalize_drug_name("Brand Q", {"brand q": "active ingredient"}),
+            "active ingredient",
+        )
+
+
+class QueryHistoryTests(unittest.TestCase):
+    def test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            history = QueryHistory(Path(temporary) / "history.sqlite", b"k" * 32)
+            original = {f"patient-{index}" for index in range(20)}
+            history.record_or_reject(original)
+            history.record_or_reject(original)
+            history.record_or_reject({f"other-{index}" for index in range(20)})
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(history.path.stat().st_mode), 0o600)
+            with self.assertRaisesRegex(PrivacySuppressed, "overlap"):
+                history.record_or_reject(original - {"patient-0"})
+            with self.assertRaisesRegex(PrivacySuppressed, "overlap"):
+                history.record_or_reject(original | {"patient-extra"})
+
+
+class MedicationCatalogTests(unittest.TestCase):
+    def test_loads_provenance_tagged_aliases_for_unseen_brands(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            _write_csv(
+                folder / "medication_aliases.csv",
+                ["source_label", "ingredient_names", "terminology_source", "terminology_version"],
+                [["Brand Q", "Ingredient A / Ingredient B", "RxNorm", "2026-01"]],
+            )
+            aliases = MedicationIngestor.load_aliases(folder)
+            self.assertEqual(
+                normalize_drug_name("Brand Q", aliases),
+                "ingredient a / ingredient b",
+            )
+
+    def test_pipeline_uses_alias_catalog_for_an_unseen_label(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            data, output = root / "data", root / "build"
+            data.mkdir()
+            _fixture(data)
+            with (data / "medications.csv").open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.reader(stream))
+            rows.append(["2021-01-11", "", "synthetic-0", "rx-new", "Mystery brand"])
+            _write_csv(data / "medications.csv", rows[0], rows[1:])
+            _write_csv(
+                data / "medication_aliases.csv",
+                ["source_label", "ingredient_names", "terminology_source", "terminology_version"],
+                [["Mystery brand", "custom ingredient", "RxNorm", "2026-01"]],
+            )
+            run_pipeline(data, output)
+            with DuckDBStore(output / "clinical.duckdb", read_only=True) as store:
+                self.assertEqual(
+                    store.connection.execute(
+                        "SELECT drug_name FROM medications WHERE code = 'rx-new'"
+                    ).fetchone()[0],
+                    "custom ingredient",
+                )
 
 class PipelineTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -127,6 +192,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_research_answer_and_date_shift_invariance(self) -> None:
         self.assertEqual(self.summary["research_answer"], 11)
+        self.assertEqual(independent_answer(self.data), 11)
         self.assertTrue(self.summary["date_shift_invariance_verified"])
         self.assertEqual(self.summary["normalization_metrics"]["normalized_metformin_rows"], 24)
         self.assertEqual(self.summary["normalization_metrics"]["non_numeric_observation_rows_excluded"], 5)
@@ -371,6 +437,12 @@ class PipelineTests(unittest.TestCase):
                 with self.subTest(threshold=threshold):
                     with self.assertRaisesRegex(ValueError, "must be finite"):
                         store.queries.safe_count("lab", "4548-4", threshold)
+
+    def test_cli_count_records_history_and_allows_same_cohort_again(self) -> None:
+        database = self.output / "clinical.duckdb"
+        self.assertEqual(count_aggregate(database, "diagnosis", "44054006"), 12)
+        self.assertEqual(count_aggregate(database, "diagnosis", "44054006"), 12)
+        self.assertTrue((self.output / ".clinical-platform-query-history.sqlite").is_file())
 
 
 if __name__ == "__main__":

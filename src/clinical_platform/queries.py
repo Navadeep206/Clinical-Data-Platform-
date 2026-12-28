@@ -75,7 +75,9 @@ class DuckDBQueryService:
             raise RuntimeError("Date shifting changed cohort membership.")
         return raw_count, shifted_count
 
-    def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
+    def matching_patient_ids(
+        self, kind: str, value: str, threshold: float | None = None
+    ) -> tuple[str, ...]:
         value = value.strip()
         if not value:
             raise ValueError("--value must not be blank")
@@ -84,20 +86,23 @@ class DuckDBQueryService:
         if threshold is not None and kind != "lab":
             raise ValueError("--greater-than is only valid for lab queries")
         if kind == "diagnosis":
-            sql, params = "SELECT count(DISTINCT patient_id) FROM conditions WHERE code = ?", [value]
+            sql, params = "SELECT DISTINCT patient_id FROM conditions WHERE code = ?", [value]
         elif kind == "drug":
-            sql = "SELECT count(DISTINCT patient_id) FROM medications " \
+            sql = "SELECT DISTINCT patient_id FROM medications " \
                   "WHERE list_contains(string_split(lower(coalesce(drug_name, '')), ' / '), lower(?))"
             params = [value]
         elif kind == "lab":
-            sql = "SELECT count(DISTINCT patient_id) FROM observations WHERE code = ? AND numeric_value IS NOT NULL"
+            sql = "SELECT DISTINCT patient_id FROM observations WHERE code = ? AND numeric_value IS NOT NULL"
             params = [value]
             if threshold is not None:
                 sql += " AND numeric_value > ?"
                 params.append(threshold)
         else:
             raise ValueError("count kind must be diagnosis, lab, or drug")
-        count = self.connection.execute(sql, params).fetchone()[0]
+        return tuple(row[0] for row in self.connection.execute(sql, params).fetchall())
+
+    def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
+        count = len(self.matching_patient_ids(kind, value, threshold))
         if count < 10:
             raise PrivacySuppressed("Count suppressed because it is below 10.")
         return count

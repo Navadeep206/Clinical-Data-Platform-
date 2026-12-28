@@ -8,9 +8,16 @@ The project is a small, single-process Python CLI backed by DuckDB. Its modules 
 | --- | --- | --- |
 | `cli.py` | Argument parsing, command selection, user-facing output, and exit codes. | SQL, CSV transformation rules, and clinical policy. |
 | `application.py` | The `run` and `count` use cases: coordinates pipeline execution, invariant checks, output publishing, and aggregate queries. | DuckDB query details and CSV column mapping. |
-| `domain.py` | Small deterministic rules that are independent of storage, such as unit aliases and patient date-shift calculation. | Filesystem, DuckDB, CLI, and framework dependencies. |
-| `infrastructure.py` | CSV schema adaptation, DuckDB staging and set-based transformations, persistence, and SQL execution for ingestion. | CLI formatting, process handling, aggregate query policy, and filesystem publication orchestration. |
+| `domain.py` | Small deterministic rules independent of storage, including unit aliases and patient date shifts. | Filesystem, DuckDB, CLI, and framework dependencies. |
+| `medication_terms.py` | Strength/form cleanup and explicit brand aliases, with optional exact-label mappings from a provenance-tagged local terminology catalog. | Database access, network lookups, or guessed brand mappings. |
+| `infrastructure.py` | DuckDB connection lifecycle, schema adaptation, shared staging helpers, and ingestion orchestration. | Table-specific normalization/audit SQL, CLI formatting, and filesystem publication orchestration. |
+| `ingestion/patients.py` | Patient validation, stable pseudonyms, and age-eligibility-preserving date shifts. | Other table normalization and reporting. |
+| `ingestion/conditions.py` | Condition validation, deduplication, audit events, and persistence. | Patient or observation normalization. |
+| `ingestion/medications.py` | Medication validation, ingredient normalization, deduplication, and persistence. | Patient and observation normalization. |
+| `ingestion/observations.py` | Numeric validation, unit inference/conversion, audit events, deduplication, and persistence. | Medication and condition normalization. |
+| `query_history.py` | Keyed membership tokens and pairwise small-difference checks for CLI aggregate queries. | SQL query construction and clinical normalization. |
 | `queries.py` | Research-cohort verification, aggregate queries, threshold suppression, summary creation, and audit export. | CSV ingestion and CLI presentation. |
+| `sql.py` | Quoting and formatting shared SQL identifier, text, date, and literal expressions. | Clinical policy or query orchestration. |
 
 ## Current dependency direction
 
@@ -19,8 +26,11 @@ flowchart TD
     CLI[cli.py] --> APP[application.py: run and count use cases]
     APP --> STORE[infrastructure.py: DuckDBStore]
     STORE --> QUERY[queries.py: DuckDBQueryService]
+    STORE --> INGEST[ingestion/*: table-specific builders]
+    APP --> HISTORY[query_history.py: local differencing guard]
     STORE --> DOMAIN[domain.py]
     QUERY --> DOMAIN
+    INGEST --> DOMAIN
 ```
 
 CLI commands call application use cases. The application layer owns sequencing and output publication; `DuckDBStore` owns ingest-side SQL and persistence, while `DuckDBQueryService` owns research and aggregate query behavior. Dependency direction must not reverse: domain code never imports application, infrastructure, queries, or CLI modules.
@@ -41,7 +51,7 @@ Raw identifiers are needed to join source files, so they stay in temporary stagi
 ## Change rules
 
 - Keep bulk ingestion and deduplication set-based in DuckDB SQL; do not add Python loops over clinical rows.
-- Put storage-independent decisions in `domain.py` only when they are small and directly reusable. Keep CSV- and SQL-specific behavior in `infrastructure.py`.
+- Put storage-independent decisions in `domain.py` only when they are small and directly reusable. Keep table-specific CSV and SQL behavior in its focused `ingestion/` component; keep connection and orchestration concerns in `infrastructure.py`.
 - Keep the pipeline sequence and output lifecycle in `application.py`; keep presentation and process exit behavior in `cli.py`.
 - Bind user-provided values in SQL. Any dynamic identifier must come from a fixed allowlist or be safely quoted.
 - Keep ingestion and query/report responsibilities separate while avoiding pass-through layers.
