@@ -17,7 +17,7 @@ The input directory must contain `patients.csv`, `conditions.csv`, `medications.
 
 ## Aggregate query interface
 
-Counts under 10 are suppressed. Queries return aggregate counts only.
+Interactive counts use patient-level differential privacy. Each new distinct patient cohort spends ε=0.1 from a persistent ε=1.0 budget for that output directory (pure ε-DP, δ=0). Laplace noise with scale 10 is added to the distinct-patient count; nonnegative rounding and the under-10 suppression decision are applied to the noisy value. Repeating the exact same cohort returns the same memoized response without spending more budget. At most 10 distinct cohorts can be released before the CLI fails closed. These guarantees apply to the interactive `count` command only; the required exact research answer and the locally persisted pseudonymous row-level database are outside this DP mechanism.
 
 ```bash
 clinical-platform count --kind diagnosis --value 44054006
@@ -52,11 +52,11 @@ The lookup prints only the source filename and row number. It requires the origi
 - The output database contains pseudonymized clinical data. Keep it local and do not commit it or the source data.
 - Patient IDs and audit references are HMAC-derived with a private output key. The hidden key file must be retained for stable identifiers across rebuilds and protected from anyone who should not be able to correlate records.
 - Observation values that are not finite numbers, including values that overflow during unit conversion, are discarded and counted in the audit; free text is not persisted.
-- Counts below 10 are suppressed. The CLI also stores keyed patient-membership tokens in a private local query-history database and rejects a result when it differs from a prior result by 1–9 patients. Identical and disjoint cohorts remain usable. The database is capped at 2,000,000 stored membership rows; once full, new distinct cohorts fail closed and prior history is retained. This is a pairwise differencing guard, not a full privacy budget: combinations of three or more queries can still disclose information.
+- The interactive count CLI uses a private local privacy ledger. Each distinct cohort spends ε=0.1 of a persistent ε=1.0 pure-DP budget; repeats return the same memoized noisy response. Suppression is based on the noisy count. The exact answer emitted by `run` and access to the pseudonymous row-level database are not covered by this count-query guarantee.
 
 ## Architecture
 
-`cli.py` is the interface, `application.py` orchestrates use cases, `domain.py` contains shared unit/date rules, and `medication_terms.py` contains medication-label rules plus explicit aliases. Add an optional provenance-tagged `medication_aliases.csv` to the input folder to map additional exact labels. Unknown brands are not assigned ingredients without an authoritative mapping. `infrastructure.py` coordinates focused table builders in `ingestion/`; `queries.py` owns aggregate queries and reports; and `query_history.py` applies the CLI's pairwise differencing guard. See [DATA_CONTRACT.md](DATA_CONTRACT.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for details.
+`cli.py` is the interface, `application.py` orchestrates use cases, `domain.py` contains shared unit/date rules, and `medication_terms.py` contains medication-label rules plus explicit aliases. Add an optional provenance-tagged `medication_aliases.csv` to the input folder to map additional exact labels. Unknown brands are not assigned ingredients without an authoritative mapping. `infrastructure.py` coordinates focused table builders in `ingestion/`; `queries.py` owns aggregate queries and reports; and `privacy_ledger.py` provides noisy, budgeted releases for interactive counts. See [DATA_CONTRACT.md](DATA_CONTRACT.md) and [ARCHITECTURE.md](ARCHITECTURE.md) for details.
 
 ## AI log
 

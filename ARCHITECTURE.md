@@ -15,7 +15,7 @@ The project is a small, single-process Python CLI backed by DuckDB. Its modules 
 | `ingestion/conditions.py` | Condition validation, deduplication, audit events, and persistence. | Patient or observation normalization. |
 | `ingestion/medications.py` | Medication validation, ingredient normalization, deduplication, and persistence. | Patient and observation normalization. |
 | `ingestion/observations.py` | Numeric validation, unit inference/conversion, audit events, deduplication, and persistence. | Medication and condition normalization. |
-| `query_history.py` | Keyed membership tokens and pairwise small-difference checks for CLI aggregate queries. | SQL query construction and clinical normalization. |
+| `privacy_ledger.py` | Memoized Laplace releases and a persistent sequential-composition budget for interactive count queries. | SQL query construction and clinical normalization. |
 | `queries.py` | Research-cohort verification, aggregate queries, threshold suppression, summary creation, and audit export. | CSV ingestion and CLI presentation. |
 | `sql.py` | Quoting and formatting shared SQL identifier, text, date, and literal expressions. | Clinical policy or query orchestration. |
 
@@ -27,7 +27,7 @@ flowchart TD
     APP --> STORE[infrastructure.py: DuckDBStore]
     STORE --> QUERY[queries.py: DuckDBQueryService]
     STORE --> INGEST[ingestion/*: table-specific builders]
-    APP --> HISTORY[query_history.py: local differencing guard]
+    APP --> PRIVACY[privacy_ledger.py: DP release and epsilon ledger]
     STORE --> DOMAIN[domain.py]
     QUERY --> DOMAIN
     INGEST --> DOMAIN

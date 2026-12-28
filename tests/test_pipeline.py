@@ -6,6 +6,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import duckdb
 
@@ -19,7 +20,7 @@ from clinical_platform.domain import PrivacySuppressed
 from clinical_platform.infrastructure import DuckDBStore
 from clinical_platform.ingestion.medications import MedicationIngestor
 from clinical_platform.medication_terms import normalize_drug_name
-from clinical_platform.query_history import QueryHistory
+from clinical_platform.privacy_ledger import PrivacyBudgetExhausted, PrivacyLedger
 from clinical_platform.queries import DuckDBQueryService
 from scripts.verify_research_answer import independent_answer
 
@@ -125,37 +126,40 @@ class DomainTests(unittest.TestCase):
         )
 
 
-class QueryHistoryTests(unittest.TestCase):
-    def test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets(self) -> None:
+class PrivacyLedgerTests(unittest.TestCase):
+    def test_memoizes_releases_and_enforces_composed_epsilon_budget(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            history = QueryHistory(Path(temporary) / "history.sqlite", b"k" * 32)
-            original = {f"patient-{index}" for index in range(20)}
-            history.record_or_reject(original)
-            history.record_or_reject(original)
-            history.record_or_reject({f"other-{index}" for index in range(20)})
-            if os.name != "nt":
-                self.assertEqual(stat.S_IMODE(history.path.stat().st_mode), 0o600)
-            with self.assertRaisesRegex(PrivacySuppressed, "overlap"):
-                history.record_or_reject(original - {"patient-0"})
-            with self.assertRaisesRegex(PrivacySuppressed, "overlap"):
-                history.record_or_reject(original | {"patient-extra"})
-
-    def test_storage_cap_fails_closed_and_preserves_saved_history(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            history = QueryHistory(
-                Path(temporary) / "history.sqlite",
+            ledger = PrivacyLedger(
+                Path(temporary) / "privacy.sqlite",
                 b"k" * 32,
-                max_history_members=20,
+                total_epsilon=0.2,
+                query_epsilon=0.1,
+                threshold=1,
             )
-            original = {f"patient-{index}" for index in range(10)}
-            history.record_or_reject(original)
-            history.record_or_reject(original)  # Repeats do not consume storage.
+            original = {f"patient-{index}" for index in range(20)}
+            other = {f"other-{index}" for index in range(20)}
+            with patch("clinical_platform.privacy_ledger._sample_laplace", return_value=0):
+                first = ledger.release(original)
+                self.assertEqual(first, 20)
+                self.assertEqual(ledger.release(original), first)
+                self.assertEqual(ledger.release(other), 20)
+                with self.assertRaisesRegex(PrivacyBudgetExhausted, "budget exhausted"):
+                    ledger.release({f"third-{index}" for index in range(20)})
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(ledger.path.stat().st_mode), 0o600)
 
-            with self.assertRaisesRegex(PrivacySuppressed, "storage limit"):
-                history.record_or_reject({f"other-{index}" for index in range(11)})
-
-            # A rejected insertion leaves the existing cohort available in history.
-            history.record_or_reject(original)
+    def test_suppression_is_based_on_memoized_noisy_count(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            ledger = PrivacyLedger(
+                Path(temporary) / "privacy.sqlite",
+                b"k" * 32,
+                total_epsilon=0.1,
+                query_epsilon=0.1,
+            )
+            patients = {f"patient-{index}" for index in range(12)}
+            with patch("clinical_platform.privacy_ledger._sample_laplace", return_value=-10):
+                self.assertIsNone(ledger.release(patients))
+                self.assertIsNone(ledger.release(patients))
 
 
 class MedicationCatalogTests(unittest.TestCase):
@@ -457,9 +461,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_cli_count_records_history_and_allows_same_cohort_again(self) -> None:
         database = self.output / "clinical.duckdb"
-        self.assertEqual(count_aggregate(database, "diagnosis", "44054006"), 12)
-        self.assertEqual(count_aggregate(database, "diagnosis", "44054006"), 12)
-        self.assertTrue((self.output / ".clinical-platform-query-history.sqlite").is_file())
+        with patch("clinical_platform.privacy_ledger._sample_laplace", return_value=0):
+            self.assertEqual(count_aggregate(database, "diagnosis", "44054006"), 12)
+            self.assertEqual(count_aggregate(database, "diagnosis", "44054006"), 12)
+        self.assertTrue((self.output / ".clinical-platform-privacy.sqlite").is_file())
 
 
 if __name__ == "__main__":

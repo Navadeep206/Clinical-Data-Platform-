@@ -14,11 +14,13 @@ Pipeline summary answer: 66
 PASS: independent source-CSV answer matches the pipeline
 
 $ .venv312/bin/clinical-platform count --database ./build-score-final4/clinical.duckdb --kind diagnosis --value 44054006
-{"count": 382}
+{"count": 373}
 $ .venv312/bin/clinical-platform count --database ./build-score-final4/clinical.duckdb --kind diagnosis --value 44054006
-{"count": 382}
+{"count": 373}
 $ .venv312/bin/clinical-platform count --database ./build-score-final4/clinical.duckdb --kind drug --value metformin
-{"count": 215}
+{"count": 180}
+
+The `count` results above include Laplace noise (scale 10); the repeated diagnosis cohort returns its memoized release.
 
 $ .venv312/bin/clinical-platform audit locate --data-dir ./data/coherent-clinical-data-csv --output-dir ./build-score-final4 --record-ref 00064afd4a679e8565c7e844f8b9d9ffd66cba2f8278081a217722db8959fe80
 {"source_file": "medications.csv", "source_row": 178914}
@@ -41,11 +43,11 @@ test_patient_pseudonyms_and_audit_refs_are_stable_across_rebuilds (test_pipeline
 test_pseudonym_key_permissions_are_repaired_and_symlinks_rejected (test_pipeline.PipelineTests.test_pseudonym_key_permissions_are_repaired_and_symlinks_rejected) ... ok
 test_research_answer_and_date_shift_invariance (test_pipeline.PipelineTests.test_research_answer_and_date_shift_invariance) ... ok
 test_unknown_patient_reference_is_rejected_and_audited (test_pipeline.PipelineTests.test_unknown_patient_reference_is_rejected_and_audited) ... ok
-test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets (test_pipeline.QueryHistoryTests.test_blocks_small_pairwise_differences_and_allows_repeat_or_disjoint_sets) ... ok
-test_storage_cap_fails_closed_and_preserves_saved_history (test_pipeline.QueryHistoryTests.test_storage_cap_fails_closed_and_preserves_saved_history) ... ok
+test_memoizes_releases_and_enforces_composed_epsilon_budget (test_pipeline.PrivacyLedgerTests.test_memoizes_releases_and_enforces_composed_epsilon_budget) ... ok
+test_suppression_is_based_on_memoized_noisy_count (test_pipeline.PrivacyLedgerTests.test_suppression_is_based_on_memoized_noisy_count) ... ok
 
 ----------------------------------------------------------------------
-Ran 19 tests in 5.220s
+Ran 19 tests in 5.037s
 
 OK
 ```

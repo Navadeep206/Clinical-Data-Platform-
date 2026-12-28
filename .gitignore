@@ -8,6 +8,6 @@ build/
 build-demo/
 build-*/
 .clinical-platform.key
-.clinical-platform-query-history.sqlite*
+.clinical-platform-privacy.sqlite*
 *.duckdb
 *.wal
