@@ -36,18 +36,27 @@ class ObservationIngestor:
         """)
         conversion_code, source_unit, target_unit, factor = UNIT_CONVERSION
         self.store.connection.execute("""
-            INSERT INTO audit
-            SELECT 'observations.csv', source_row,
-                   CASE
-                     WHEN source_value IS NULL THEN 'missing_observation_value'
-                     WHEN TRY_CAST(source_value AS DOUBLE) IS NULL THEN 'non_numeric_value_redacted'
+            CREATE TEMP TABLE observation_value_issues AS
+            SELECT source_row,
+                   CASE value_status
+                     WHEN 'missing' THEN 'missing_observation_value'
+                     WHEN 'non_numeric' THEN 'non_numeric_value_redacted'
                      ELSE 'non_finite_numeric_value'
-                   END
+                   END AS reason,
+                   source_id IS NOT NULL
+                     AND source_id IN (SELECT source_id FROM patient_map)
+                     AND code IS NOT NULL AND start_date IS NOT NULL AS countable
             FROM observations_stage
-            WHERE source_value IS NULL
-               OR TRY_CAST(source_value AS DOUBLE) IS NULL
-               OR NOT isfinite(TRY_CAST(source_value AS DOUBLE))
+            WHERE value_status <> 'numeric'
         """)
+        self.store.connection.execute("""
+            INSERT INTO audit
+            SELECT 'observations.csv', source_row, reason
+            FROM observation_value_issues
+        """)
+        self.store.metrics["non_numeric_observation_rows_excluded"] = self.store.connection.execute(
+            "SELECT count(*) FROM observation_value_issues WHERE countable"
+        ).fetchone()[0]
         raw_units = self.store.connection.execute(
             "SELECT DISTINCT unit FROM observations_stage WHERE unit IS NOT NULL"
         ).fetchall()
@@ -188,11 +197,6 @@ class ObservationIngestor:
         self.store.metrics["observation_rows_with_imputed_unit"] = self.store.connection.execute("""
             SELECT count(*) FROM observation_ranked
             WHERE duplicate_rank = 1 AND source_unit IS NULL AND unit IS NOT NULL
-        """).fetchone()[0]
-        self.store.metrics["non_numeric_observation_rows_excluded"] = self.store.connection.execute("""
-            SELECT count(*) FROM observations_normalized s
-            JOIN patient_map p USING (source_id)
-            WHERE s.numeric_value IS NULL AND s.code IS NOT NULL AND s.start_date IS NOT NULL
         """).fetchone()[0]
         self.store.metrics["normalized_metformin_rows"] = self.store.connection.execute(
             "SELECT count(*) FROM valid_medications "

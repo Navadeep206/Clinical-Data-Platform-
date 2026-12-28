@@ -8,6 +8,7 @@ import heapq
 import hmac
 import math
 import tempfile
+from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
@@ -78,6 +79,12 @@ class DuckDBQueryService:
     def matching_patient_ids(
         self, kind: str, value: str, threshold: float | None = None
     ) -> tuple[str, ...]:
+        return tuple(self.iter_matching_patient_ids(kind, value, threshold))
+
+    def iter_matching_patient_ids(
+        self, kind: str, value: str, threshold: float | None = None
+    ) -> Iterator[str]:
+        """Yield distinct matching IDs in stable order for bounded-memory callers."""
         value = value.strip()
         if not value:
             raise ValueError("--value must not be blank")
@@ -99,7 +106,10 @@ class DuckDBQueryService:
                 params.append(threshold)
         else:
             raise ValueError("count kind must be diagnosis, lab, or drug")
-        return tuple(row[0] for row in self.connection.execute(sql, params).fetchall())
+        cursor = self.connection.execute(sql + " ORDER BY patient_id", params)
+        while batch := cursor.fetchmany(8192):
+            for (patient_id,) in batch:
+                yield patient_id
 
     def safe_count(self, kind: str, value: str, threshold: float | None = None) -> int:
         count = len(self.matching_patient_ids(kind, value, threshold))

@@ -54,19 +54,22 @@ class PrivacyLedger:
         self.threshold = threshold
 
     def release(self, patient_ids: Iterable[str]) -> int | None:
-        tokens = sorted({
-            hmac.new(
+        """Release a count from unique IDs supplied in deterministic order."""
+        query_fingerprint = hmac.new(
+            self.key,
+            b"query-cohort:",
+            hashlib.sha256,
+        )
+        member_count = 0
+        for patient_id in patient_ids:
+            token = hmac.new(
                 self.key,
                 b"query-member:" + patient_id.encode("utf-8"),
                 hashlib.sha256,
             ).hexdigest()
-            for patient_id in patient_ids
-        })
-        query_id = hmac.new(
-            self.key,
-            b"query-cohort:" + "".join(tokens).encode("ascii"),
-            hashlib.sha256,
-        ).hexdigest()
+            query_fingerprint.update(token.encode("ascii"))
+            member_count += 1
+        query_id = query_fingerprint.hexdigest()
 
         self._create_private_file()
         connection = sqlite3.connect(self.path, timeout=30)
@@ -109,7 +112,7 @@ class PrivacyLedger:
                 noisy_count = max(
                     0,
                     math.floor(
-                        len(tokens) + _sample_laplace(1.0 / self.query_epsilon) + 0.5
+                        member_count + _sample_laplace(1.0 / self.query_epsilon) + 0.5
                     ),
                 )
                 suppressed = noisy_count < self.threshold

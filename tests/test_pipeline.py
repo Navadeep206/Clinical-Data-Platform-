@@ -139,12 +139,12 @@ class PrivacyLedgerTests(unittest.TestCase):
             original = {f"patient-{index}" for index in range(20)}
             other = {f"other-{index}" for index in range(20)}
             with patch("clinical_platform.privacy_ledger._sample_laplace", return_value=0):
-                first = ledger.release(original)
+                first = ledger.release(sorted(original))
                 self.assertEqual(first, 20)
-                self.assertEqual(ledger.release(original), first)
-                self.assertEqual(ledger.release(other), 20)
+                self.assertEqual(ledger.release(sorted(original)), first)
+                self.assertEqual(ledger.release(sorted(other)), 20)
                 with self.assertRaisesRegex(PrivacyBudgetExhausted, "budget exhausted"):
-                    ledger.release({f"third-{index}" for index in range(20)})
+                    ledger.release(sorted(f"third-{index}" for index in range(20)))
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE(ledger.path.stat().st_mode), 0o600)
 
@@ -158,8 +158,8 @@ class PrivacyLedgerTests(unittest.TestCase):
             )
             patients = {f"patient-{index}" for index in range(12)}
             with patch("clinical_platform.privacy_ledger._sample_laplace", return_value=-10):
-                self.assertIsNone(ledger.release(patients))
-                self.assertIsNone(ledger.release(patients))
+                self.assertIsNone(ledger.release(sorted(patients)))
+                self.assertIsNone(ledger.release(sorted(patients)))
 
 
 class MedicationCatalogTests(unittest.TestCase):

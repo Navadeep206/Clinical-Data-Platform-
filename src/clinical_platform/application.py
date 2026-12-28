@@ -207,9 +207,11 @@ def count_aggregate(
             raise FileNotFoundError(f"Private pseudonym key not found: {key_path}")
         key = _load_or_create_pseudonym_key(key_path)
         with DuckDBStore(database, read_only=True) as store:
-            patient_ids = store.queries.matching_patient_ids(kind, value, threshold)
-        return PrivacyLedger(
-            output_dir / ".clinical-platform-privacy.sqlite", key
-        ).release(patient_ids)
+            patient_ids = store.queries.iter_matching_patient_ids(
+                kind, value, threshold
+            )
+            return PrivacyLedger(
+                output_dir / ".clinical-platform-privacy.sqlite", key
+            ).release(patient_ids)
     finally:
         _release_output_lock(lock_file)

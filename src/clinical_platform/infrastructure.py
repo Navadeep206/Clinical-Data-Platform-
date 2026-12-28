@@ -160,6 +160,10 @@ class DuckDBStore:
                 f"CASE WHEN isfinite({numeric_expr}) "
                 f"THEN CAST({numeric_expr} AS VARCHAR) END AS value_text",
                 f"CASE WHEN isfinite({numeric_expr}) THEN {numeric_expr} END AS numeric_value",
+                f"CASE WHEN {source_value_expr} IS NULL THEN 'missing' "
+                f"WHEN {numeric_expr} IS NULL THEN 'non_numeric' "
+                f"WHEN NOT isfinite({numeric_expr}) THEN 'non_finite' "
+                f"ELSE 'numeric' END AS value_status",
             ))
         elif table == "medications":
             stage_columns.append(f"{text_expression('r', value_col)} AS description")

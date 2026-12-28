@@ -47,7 +47,7 @@ test_memoizes_releases_and_enforces_composed_epsilon_budget (test_pipeline.Priva
 test_suppression_is_based_on_memoized_noisy_count (test_pipeline.PrivacyLedgerTests.test_suppression_is_based_on_memoized_noisy_count) ... ok
 
 ----------------------------------------------------------------------
-Ran 19 tests in 5.037s
+Ran 19 tests in 5.389s
 
 OK
 ```
